@@ -8,7 +8,7 @@ BASE="${WERC_BASE_URL:-http://127.0.0.1:5031}"
 echo "== health =="
 curl -fsS "$BASE/health"; echo
 echo "== connections =="
-curl -fsS -H "Authorization: Bearer $WERC_TOKEN" "$BASE/api/v1/connections"; echo
+curl -fsS -H "Authorization: Bearer $WERC_TOKEN" "$BASE/api/v1/connections?account_id=$WERC_ACCOUNT_ID"; echo
 echo "== latest native messages (limit 1, after=-1 = latest page) =="
 curl -fsS -H "Authorization: Bearer $WERC_TOKEN" \
   "$BASE/api/v1/messages/native?account_id=$WERC_ACCOUNT_ID&after=-1&limit=1" | head -c 2000; echo

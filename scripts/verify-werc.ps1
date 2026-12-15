@@ -6,7 +6,7 @@ $Headers = @{ Authorization = "Bearer $env:WERC_TOKEN" }
 Write-Host "== health =="
 Invoke-RestMethod "$Base/health"
 Write-Host "== connections =="
-Invoke-RestMethod "$Base/api/v1/connections" -Headers $Headers
+Invoke-RestMethod "$Base/api/v1/connections?account_id=$env:WERC_ACCOUNT_ID" -Headers $Headers
 Write-Host "== latest native message page =="
 Invoke-RestMethod "$Base/api/v1/messages/native?account_id=$env:WERC_ACCOUNT_ID&after=-1&limit=1" -Headers $Headers
 Write-Host "OK. next_cursor above is the current tail position."
