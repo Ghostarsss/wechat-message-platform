@@ -7,6 +7,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -14,6 +17,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.function.Function;
 
 /**
  * Thin client for the WeRC local HTTP API. Only read endpoints are used:
@@ -36,17 +40,24 @@ import java.time.Duration;
 @Component
 public class WercClient {
 
+    private static final Logger log = LoggerFactory.getLogger(WercClient.class);
+
     private final WercProperties properties;
     private final WebClient webClient;
 
+    @Autowired
     public WercClient(WercProperties properties) {
-        this.properties = properties;
-        this.webClient = WebClient.builder()
+        this(properties, WebClient.builder()
                 .baseUrl(properties.normalizedBaseUrl())
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + properties.getToken())
                 .codecs(configurer -> configurer.defaultCodecs()
                         .maxInMemorySize(4 * 1024 * 1024))
-                .build();
+                .build());
+    }
+
+    WercClient(WercProperties properties, WebClient webClient) {
+        this.properties = properties;
+        this.webClient = webClient;
     }
 
     public Flux<ServerSentEvent<String>> streamMessages(long after) {
@@ -81,37 +92,80 @@ public class WercClient {
 
     /** Step 1 of media retrieval: ask WeRC to download + cache the body. */
     public Mono<Void> prepareMedia(String mediaKind, long position) {
+        String path = mediaPath(mediaKind);
+        log.info("WeRC media prepare POST /api/v1/messages/native/{}/{} account_id={}",
+                position, path, maskAccount(properties.getAccountId()));
         return webClient.post()
                 .uri(uriBuilder -> uriBuilder
                         .path("/api/v1/messages/native/{position}/{kind}")
                         .queryParam("account_id", properties.getAccountId())
-                        .build(position, mediaPath(mediaKind)))
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, this::toError)
-                .bodyToMono(String.class)
-                .timeout(Duration.ofMinutes(3))
-                .then();
+                        .build(position, path))
+                .exchangeToMono(response -> {
+                    log.info("WeRC media prepare response position={} kind={} status={} "
+                                    + "contentType={} contentLength={}",
+                            position, mediaKind, response.statusCode().value(),
+                            response.headers().contentType().orElse(null),
+                            response.headers().contentLength().orElse(-1L));
+                    if (response.statusCode().isError()) {
+                        return toError(response).flatMap(Mono::error);
+                    }
+                    return response.bodyToMono(String.class)
+                            .defaultIfEmpty("")
+                            .doOnNext(body -> log.info(
+                                    "WeRC media prepare body position={} kind={} bytes={}",
+                                    position, mediaKind,
+                                    body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length))
+                            .then();
+                })
+                .timeout(Duration.ofMinutes(3));
     }
 
     public record MediaDownload(HttpHeaders headers, Flux<DataBuffer> body) {
     }
 
-    /** Step 2 of media retrieval: read the cached bytes. Caller must consume. */
-    public Mono<MediaDownload> downloadMedia(String mediaKind, long position) {
+    /**
+     * Step 2 of media retrieval: read the cached bytes.
+     *
+     * The body MUST be consumed inside the exchangeToMono handler: WebClient
+     * releases the response connection when the handler Mono completes, so
+     * returning the body Flux to be subscribed later (the previous
+     * implementation) yields an empty body with HTTP 200. The handler runs
+     * on boundedElastic because it blocks while streaming to disk.
+     */
+    public <T> Mono<T> downloadMedia(String mediaKind, long position,
+                                     Function<MediaDownload, T> handler) {
+        String path = mediaPath(mediaKind);
+        log.info("WeRC media read GET /api/v1/messages/native/{}/{} account_id={}",
+                position, path, maskAccount(properties.getAccountId()));
         return webClient.get()
                 .uri(uriBuilder -> uriBuilder
                         .path("/api/v1/messages/native/{position}/{kind}")
                         .queryParam("account_id", properties.getAccountId())
-                        .build(position, mediaPath(mediaKind)))
+                        .build(position, path))
                 .accept(MediaType.APPLICATION_OCTET_STREAM, MediaType.ALL)
                 .exchangeToMono(response -> {
+                    log.info("WeRC media read response position={} kind={} status={} "
+                                    + "contentType={} contentLength={}",
+                            position, mediaKind, response.statusCode().value(),
+                            response.headers().contentType().orElse(null),
+                            response.headers().contentLength().orElse(-1L));
                     if (response.statusCode().isError()) {
                         return toError(response).flatMap(Mono::error);
                     }
-                    return Mono.just(new MediaDownload(
+                    MediaDownload download = new MediaDownload(
                             response.headers().asHttpHeaders(),
-                            response.bodyToFlux(DataBuffer.class)));
-                });
+                            response.bodyToFlux(DataBuffer.class));
+                    return Mono.fromCallable(() -> handler.apply(download))
+                            .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+                })
+                .timeout(Duration.ofMinutes(3));
+    }
+
+    private static String maskAccount(String accountId) {
+        if (accountId == null || accountId.length() <= 4) {
+            return "****";
+        }
+        return accountId.substring(0, 4) + "****";
     }
 
     private String mediaPath(String mediaKind) {

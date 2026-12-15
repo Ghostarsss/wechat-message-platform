@@ -67,8 +67,13 @@ class AttachmentServiceTest {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(org.springframework.http.MediaType.APPLICATION_PDF);
         when(wercClient.prepareMedia(anyString(), anyLong())).thenReturn(Mono.empty());
-        when(wercClient.downloadMedia(anyString(), anyLong())).thenReturn(Mono.just(
-                new WercClient.MediaDownload(headers, Flux.just(wrap(body)))));
+        when(wercClient.downloadMedia(anyString(), anyLong(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> {
+                    java.util.function.Function<WercClient.MediaDownload, Object> handler =
+                            invocation.getArgument(2);
+                    return Mono.just(handler.apply(
+                            new WercClient.MediaDownload(headers, Flux.just(wrap(body)))));
+                });
 
         assertTrue(attachmentService.downloadOne(attachmentId));
         WxAttachment saved = attachmentMapper.selectById(attachmentId);

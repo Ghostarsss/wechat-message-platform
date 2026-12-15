@@ -131,13 +131,16 @@ public class AttachmentService {
         try {
             // Step 1: POST prepare (WeRC downloads from WeChat + caches 24h).
             wercClient.prepareMedia(attachment.getMediaKind(), attachment.getPosition()).block();
-            // Step 2: GET read the cached bytes, streamed to a temp file.
-            WercClient.MediaDownload download = wercClient
-                    .downloadMedia(attachment.getMediaKind(), attachment.getPosition()).block();
-            if (download == null) {
+            // Step 2: GET read the cached bytes. storeStream must run inside
+            // the exchange handler (see WercClient.downloadMedia): consuming
+            // the body after the exchange Mono completes reads 0 bytes.
+            StoredFile stored = wercClient.downloadMedia(
+                    attachment.getMediaKind(), attachment.getPosition(),
+                    download -> storeStream(attachment, download.headers(), download.body()))
+                    .block();
+            if (stored == null) {
                 throw new IllegalStateException("empty media response");
             }
-            StoredFile stored = storeStream(attachment, download.headers(), download.body());
             attachment.setOriginalName(stored.originalName());
             attachment.setExtension(stored.extension());
             attachment.setSizeBytes(stored.sizeBytes());
@@ -224,7 +227,9 @@ public class AttachmentService {
                     });
                 }
                 if (total[0] == 0) {
-                    throw new IllegalStateException("attachment body is empty");
+                    throw new IllegalStateException("attachment body is empty"
+                            + " (contentType=" + contentType
+                            + ", contentLength=" + headers.getContentLength() + ")");
                 }
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING,
                         StandardCopyOption.ATOMIC_MOVE);
