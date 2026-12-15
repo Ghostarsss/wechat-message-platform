@@ -1,0 +1,168 @@
+# WeRC → Spring Boot 微信群消息采集系统（第一阶段）
+
+通过 WeRC 采集微信群消息，实时传输到 Spring Boot 后端，保存消息、原始 JSON
+和附件到 MySQL + 本地磁盘，为后续客户分类、项目归档、知识库 RAG、AI 分析
+和人工审核提供数据基础。
+
+本阶段只做**采集与持久化**：不发送微信消息、不自动回复、不接大模型。
+
+## 功能
+
+- WeRC SSE 实时接收（`message.received`），断线指数退避自动重连，
+  从数据库持久化游标续传；短轮询模式可切换（`WERC_MODE=POLLING`）。
+- 消息入库与游标推进同一事务；`(account_id, position)` 唯一键去重，
+  重复投递不重复入库，DB 失败不推进游标，重启自动恢复。
+- 文字、图片、文件、视频、表情、应用卡片、系统消息等全部保存原始 JSON，
+  未知类型不丢弃；语音保存记录并标记 `UNSUPPORTED_PENDING`，不阻塞采集。
+- 图片/文件/视频附件按 WeRC 官方两步接口（POST 准备 + GET 读取）下载到
+  本地目录，MySQL 保存元数据；下载失败不丢消息，自动退避重试，可手动重试。
+- REST 查询 API：分页、群聊/发送人/类型/时间/关键字筛选、详情、附件、下载。
+- 内置管理页面：消息列表、筛选、详情、附件、原始 JSON、采集状态。
+- 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
+  Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
+  不需要把 WeRC 本机 API 暴露到公网。
+
+接口契约依据 WeRC 官方 `docs/bot-client.md` 与 `contracts/openapi.json`
+（核对版本 v1.2.16），细节见 `docs/werc-api-notes.md`。
+注意：消息流 `position` 与平台事件流 `event_id` 是两个不同游标，本系统只用前者。
+
+## 目录结构
+
+```
+wechat-message-platform/
+├── backend/        Spring Boot 3 后端（Java 17，Web + WebFlux WebClient，
+│                   MyBatis-Plus，MySQL 8；内置管理页面静态资源）
+├── collector/      跨机器模式的独立采集客户端（纯 JDK 17，零依赖）
+├── frontend/       管理页面说明（页面由后端内置提供）
+├── sql/            MySQL 建库建表脚本 schema.sql
+├── scripts/        启动、采集客户端、WeRC 连通性验证脚本（Windows/Linux）
+├── config/         配置示例（application-example.yml、collector.properties.example）
+├── docs/           接口对接、部署、排障文档
+├── tests/          测试说明与真实联调清单
+├── docker-compose.yml
+└── README.md
+```
+
+## 快速开始（同机直连：Windows + WeRC + 后端 + MySQL）
+
+前置：JDK 17+、MySQL 8、微信已登录、WeRC 已安装。
+
+1. 初始化数据库：
+
+   ```bash
+   mysql -uroot -p < sql/schema.sql
+   ```
+
+2. 在 WeRC 桌面端打开「Bot 接入」，启动并授权 Bot，复制生成的连接配置
+   （地址、`account_id`、令牌）。令牌需要 `messages:read`、`media:read`、
+   `media:write` 权限。
+
+3. 设置环境变量（PowerShell 示例；完整配置见 `config/application-example.yml`）：
+
+   ```powershell
+   $env:DB_PASSWORD="你的MySQL密码"
+   $env:WERC_ACCOUNT_ID="acct_xxxxxxxx"
+   $env:WERC_TOKEN="Bot令牌"
+   $env:APP_API_TOKEN="随机长字符串"
+   ```
+
+   首次运行默认从 WeRC 已保存的最早消息开始补采。只想采新消息时，
+   先运行 `scripts\verify-werc.ps1` 查看最新 `next_cursor`，
+   再设置 `$env:WERC_INITIAL_POSITION="该数值"`。
+
+4. 启动后端：
+
+   ```powershell
+   scripts\start.bat
+   ```
+
+   Linux/macOS：`./scripts/start.sh`（首次会自动 Maven 打包；
+   没有 Maven 时使用 `backend/mvnw`）。
+
+5. 打开 http://127.0.0.1:8080 查看管理页面，在测试群发消息验证采集。
+   采集状态也可查 `GET /api/collector/status`（带 `X-Api-Token` 头）。
+
+## 跨机器模式（Windows 采集 → Linux 服务器）
+
+1. Linux 服务器：设置 `WERC_ENABLED=false`、`APP_INGEST_KEY`、`APP_API_TOKEN`、
+   `DB_PASSWORD`，`docker compose up -d --build`，并置于 HTTPS 反向代理之后。
+2. Windows：复制 `config/collector.properties.example` 为
+   `collector/collector.properties` 并填好 WeRC 与服务器配置，
+   运行 `scripts\run-collector.bat`。
+
+详见 `docs/deployment.md`。不要让 Linux 服务器直接访问 Windows 的
+127.0.0.1，也不要把 WeRC 的 5031 端口映射到公网。
+
+## 主要配置
+
+| 环境变量 | 说明 | 默认 |
+| --- | --- | --- |
+| `DB_HOST/DB_PORT/DB_NAME/DB_USERNAME/DB_PASSWORD` | MySQL 连接 | 127.0.0.1:3306/wechat_platform/root |
+| `WERC_ENABLED` | 是否直连采集（跨机器服务器端设 false） | true |
+| `WERC_BASE_URL` | WeRC 本机 API 地址 | http://127.0.0.1:5031 |
+| `WERC_ACCOUNT_ID` / `WERC_TOKEN` | Bot 连接配置，必填（直连模式） | 空 |
+| `WERC_MODE` | SSE 或 POLLING | SSE |
+| `WERC_INITIAL_POSITION` | 首次运行起始 position（之后以 DB 游标为准） | 0 |
+| `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
+| `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
+| `APP_API_TOKEN` | 查询 API 鉴权（X-Api-Token），对外服务必填 | 空 |
+| `APP_INGEST_KEY` | 采集客户端推送鉴权（X-Ingest-Key） | 空（ingest 禁用） |
+| `SERVER_PORT` | 后端端口 | 8080 |
+
+Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
+
+## API 一览
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/health` | 健康检查 |
+| `GET /api/collector/status` | 采集状态、已持久化 position、最近错误 |
+| `GET /api/conversations` | 会话列表与消息数 |
+| `GET /api/messages?page&size&conversationId&senderId&messageType&keyword&from&to` | 分页查询（size≤200） |
+| `GET /api/messages/{id}` | 消息详情（含原始 JSON） |
+| `GET /api/messages/{id}/attachments` | 消息附件列表 |
+| `GET /api/attachments/{id}/download` | 下载附件本体 |
+| `POST /api/attachments/{id}/retry` | 手动重试附件下载 |
+| `POST /api/ingest/messages` | 采集客户端推送消息（X-Ingest-Key） |
+| `POST /api/ingest/attachments` | 采集客户端上传附件本体（X-Ingest-Key） |
+
+设置 `APP_API_TOKEN` 后，查询接口需要请求头 `X-Api-Token`。
+
+## 数据表
+
+- `wx_message`：消息记录 + 原始 JSON，唯一键 `(account_id, position)`。
+- `wx_cursor`：每账号消费游标，与消息入库同事务更新。
+- `wx_attachment`：附件元数据（文件名、大小、扩展名、相对存储路径、
+  sha256、状态、重试信息）；本体在 `APP_STORAGE_DIR` 下按
+  `yyyy/MM/{account}/{position}-{kind}.{ext}` 保存。
+
+建表脚本：`sql/schema.sql`（幂等，可重复执行）。
+
+## 测试与联调状态
+
+自动化测试（H2 + Mock SSE，不需要真实 WeRC）：
+
+```bash
+cd backend && ./mvnw test
+```
+
+覆盖解析、去重、游标事务、断线重连、附件失败重试、ingest 鉴权幂等、
+查询筛选等，清单见 `tests/README.md`。
+2026-12-14 实际结果：`mvn clean verify` 成功，17 个测试全部通过；
+`sql/schema.sql` 已在 MariaDB 10.11 上实际执行验证（建表、幂等重跑、
+唯一键与外键），MySQL 8 本体与 Docker Compose 未在此环境验证。
+ZIP 内附已打包的 `backend/wechat-message-platform-1.0.0.jar`，
+配置好环境变量后可直接 `java -jar` 运行，不必先装 Maven。
+
+**真实 WeRC 联调需要在装有微信 + WeRC 的 Windows 机器上按
+`tests/README.md` 的清单人工执行**；Mock 测试通过不等于真实联调通过。
+已知限制：语音不处理（标记待处理）；表情本体第一阶段不下载；
+群消息发送人在 WeRC 后台确认前可能为空（原始 JSON 完整保留）。
+
+## 安全说明
+
+- 只采集、只存储；不发送消息、不自动回复、不修改 WeRC 或微信客户端。
+- WeRC API 只监听本机回环，不要映射到公网；后端对外服务必须设置
+  `APP_API_TOKEN`/`APP_INGEST_KEY` 并走 HTTPS。
+- 附件文件名与存储路径做清洗和防穿越校验，下载接口只按附件 ID 读取。
+- SQL 全部参数化（MyBatis-Plus 条件构造器 + 参数绑定）。

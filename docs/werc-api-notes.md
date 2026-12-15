@@ -1,0 +1,113 @@
+# WeRC 接口对接说明（本项目实际使用的契约）
+
+来源：WeRC 官方仓库 `docs/bot-client.md` 与 `contracts/openapi.json`
+（https://github.com/RulerCor/WeRC ，核对版本 v1.2.16）。以下只列本项目用到的接口，
+没有凭空猜测字段。
+
+## 认证与地址
+
+- 本机 HTTP API 默认 `http://127.0.0.1:5031`，只监听回环地址。
+- 所有接口 `Authorization: Bearer <token>`。令牌在 WeRC 桌面端
+  「Bot 接入 → 启动并授权 Bot」后生成的连接配置里，与 `account_id`、地址一起提供。
+- 本项目只需要读权限：`messages:read`、`media:read`、`media:write`
+  （media:write 用于触发 WeRC 下载并缓存附件本体，不发送任何消息）。
+  本项目不调用任何发送接口，不自动回复。
+
+## 原生消息流（主通道）
+
+```
+GET /api/v1/messages/native/stream?account_id={account_id}&after={position}
+Authorization: Bearer {token}
+Accept: text/event-stream
+Last-Event-ID: {position}        # 重连时覆盖 after
+```
+
+- `message.received` 事件的 SSE `id` 是产品消息 **position**；`data` 是消息行 JSON。
+- `receive.status` 报告连接 epoch、缺口与丢弃数，不代表历史已补齐。
+- `stream.closed` 报告鉴权/读取错误，随后流结束，客户端应退避重连。
+- 默认 `after=0` 从 WeRC 已持久化的最早消息补发。
+- **position 与平台事件流 `/api/v1/events/stream` 的 `event_id` 是两个不同游标，禁止混用。**
+  本项目只保存 position。
+
+## 短轮询（备用通道，WERC_MODE=POLLING）
+
+```
+GET /api/v1/messages/native?account_id={account_id}&after={position}&limit=100
+→ {data: [消息行...], next_cursor, cursor, historical_complete:false,
+   data_mode:"native_observations"}
+```
+
+`after=-1` 取最新页，可用来查看当前尾部 position（只想采新消息时把
+`next_cursor` 填到 `WERC_INITIAL_POSITION`）。`limit` 最大 100。
+
+## 消息行结构
+
+```json
+{
+  "position": 4821,
+  "message_type": 1,
+  "app_subtype": 6,
+  "author": {"id": "wxid_member", "source": "wechat_message_database"},
+  "mentions": {"member_ids": [], "all": false, "source": "wechat_message_database"},
+  "file": {"name": "example.pdf", "size_bytes": 1234, "extension": "pdf"},
+  "quote": {"reply_text": "...", "target": {"conversation": "...", "server_id": "..."}},
+  "card": {"kind": "link", "title": "...", "description": "...", "url": null},
+  "payload": {
+    "schema_version": 3,
+    "account_id": "acct_...",
+    "id": "observation-id",
+    "sender_id": "登录身份（不是作者，不能当发送人）",
+    "target_id": "group@chatroom",
+    "observed_at": "2026-12-14T20:00:00+08:00",
+    "route": {"sender": "...", "receiver": "...", "conversation": "group@chatroom"},
+    "message": {
+      "sequence": 1,
+      "native_message_id": "9007199254741999",
+      "message_type": 1,
+      "text": "文字正文（非文字类型为空）",
+      "metadata": "非文字类型的有界原始元数据，可能含敏感媒体标识"
+    }
+  }
+}
+```
+
+字段使用约定（与官方文档一致）：
+
+- 群聊 ID 用 `payload.route.conversation`；发送人用 `author.id`
+  （群消息刚到达时可能为 `null`/`unknown`，WeRC 后台确认后只更新原记录、
+  不重复投递 `message.received`；本项目保留原始 JSON，后续阶段可按 position 回读补齐）。
+- 不要用 `payload.route.sender`、登录账号或昵称猜发送人。
+- `native_message_id`、`server_id` 是 64 位 ID 字符串，必须按字符串保存，不能转 double。
+- `metadata` 可能含敏感媒体标识：本项目只存入 `raw_json`，不写日志。
+
+## 消息类型（message_type）
+
+| 值 | 含义 | 本项目处理 |
+| --- | --- | --- |
+| 1 | 文字 | 正文入 `content_text` |
+| 3 | 图片 | 附件 IMAGE，POST+GET 下载 PNG |
+| 34 | 语音 | 只存原始记录，状态 `UNSUPPORTED_PENDING`，不下载不转写 |
+| 37/42/48/50 | 好友请求/名片/位置/通话 | 存原始记录 |
+| 43 | 视频 | 附件 VIDEO，POST+GET 下载 MP4（≤16MiB） |
+| 47 | 表情 | 存原始记录（第一阶段不下载表情本体） |
+| 49 | 应用卡片 | `app_subtype=6` 或带 `file` 元数据时按 FILE 附件下载；其余存原始记录，标题入 `content_text` |
+| 62 | 会话短视频 | 同 43 |
+| 10000/10002 | 系统消息 | 存原始记录 |
+| 其他 | 未知 | 存原始记录，不丢弃 |
+
+## 附件本体（两步）
+
+```
+POST /api/v1/messages/native/{position}/{image|file|video}?account_id={account_id}
+GET  /api/v1/messages/native/{position}/{image|file|video}?account_id={account_id}
+```
+
+- POST 触发 WeRC 从微信下载并加密缓存（24 小时），GET 读取缓存字节；
+  GET 不会触发下载。缓存过期返回 404，需要重新 POST。
+- 图片返回规范化 PNG；视频返回原始 MP4；文件返回原始字节，
+  `Content-Disposition` 带原始文件名。
+- 大小上限：图片/文件 8MiB，视频 16MiB。
+- `422 RECEIVED_MEDIA_INVALID`（`retryable=false`）表示类型/元数据不支持，不要原样重试；
+  `429` 表示另一媒体下载正在进行，稍后重试。本项目据此区分
+  `UNSUPPORTED` 与可重试 `FAILED`。
+- 因为缓存只有 24 小时，本项目在消息入库后立即下载，并对失败做退避重试。

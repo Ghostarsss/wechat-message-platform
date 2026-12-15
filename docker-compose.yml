@@ -1,0 +1,56 @@
+# MySQL + backend. NOTE: WeRC only listens on the Windows host loopback, so
+# a containerized backend usually CANNOT reach WeRC directly. Use this compose
+# for (a) local development with WERC_ENABLED=false + collector push, or
+# (b) the Linux server in cross-machine mode. For same-machine direct mode,
+# run the backend jar on Windows next to WeRC (see README).
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: wxplatform-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-change-me}
+      MYSQL_DATABASE: wechat_platform
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${DB_PASSWORD:-change-me}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    container_name: wxplatform-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: wechat_platform
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD:-change-me}
+      # Cross-machine mode defaults: collector pushes, no direct WeRC access.
+      WERC_ENABLED: ${WERC_ENABLED:-false}
+      WERC_BASE_URL: ${WERC_BASE_URL:-http://127.0.0.1:5031}
+      WERC_ACCOUNT_ID: ${WERC_ACCOUNT_ID:-}
+      WERC_TOKEN: ${WERC_TOKEN:-}
+      APP_API_TOKEN: ${APP_API_TOKEN:-}
+      APP_INGEST_KEY: ${APP_INGEST_KEY:-}
+      APP_STORAGE_DIR: /app/data/attachments
+    ports:
+      - "8080:8080"
+    volumes:
+      - attachments:/app/data/attachments
+      - backend-logs:/app/logs
+
+volumes:
+  mysql-data:
+  attachments:
+  backend-logs:

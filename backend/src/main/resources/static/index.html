@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微信群消息采集平台</title>
+<style>
+  body { font-family: system-ui, "Microsoft YaHei", sans-serif; margin: 16px; color: #222; }
+  h1 { font-size: 20px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; align-items: center; }
+  .bar input, .bar select, .bar button { padding: 6px 8px; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f5f5f5; }
+  td.content { max-width: 420px; word-break: break-all; white-space: pre-wrap; }
+  tr:hover { background: #fafafa; cursor: pointer; }
+  #status { color: #555; font-size: 13px; }
+  #detail { margin-top: 16px; border: 1px solid #ddd; padding: 12px; display: none; }
+  pre { background: #111; color: #ddd; padding: 12px; overflow: auto; max-height: 420px; font-size: 12px; }
+  .tag { background: #eef; border-radius: 4px; padding: 1px 6px; }
+</style>
+</head>
+<body>
+<h1>微信群消息采集平台 <span id="status"></span></h1>
+
+<div class="bar">
+  <label>群聊 <select id="conversation"><option value="">全部</option></select></label>
+  <label>类型 <select id="type">
+    <option value="">全部</option>
+    <option value="1">文字(1)</option><option value="3">图片(3)</option>
+    <option value="34">语音(34)</option><option value="43">视频(43)</option>
+    <option value="47">表情(47)</option><option value="49">应用/文件(49)</option>
+    <option value="62">短视频(62)</option>
+  </select></label>
+  <label>发送人 <input id="sender" placeholder="wxid_..."></label>
+  <label>关键字 <input id="keyword" placeholder="正文包含"></label>
+  <label>从 <input id="from" type="datetime-local"></label>
+  <label>到 <input id="to" type="datetime-local"></label>
+  <button id="search">查询</button>
+  <button id="tokenBtn">设置 API Token</button>
+</div>
+
+<table>
+  <thead><tr>
+    <th>时间</th><th>群聊/会话</th><th>发送人</th><th>类型</th>
+    <th>内容</th><th>position</th><th>状态</th>
+  </tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div class="bar">
+  <button id="prev">上一页</button>
+  <span id="pageInfo"></span>
+  <button id="next">下一页</button>
+</div>
+
+<div id="detail">
+  <h3>消息详情</h3>
+  <div id="attachments"></div>
+  <h4>原始 JSON</h4>
+  <pre id="raw"></pre>
+</div>
+
+<script>
+let page = 1; const size = 20; let total = 0;
+const $ = id => document.getElementById(id);
+const typeNames = {1:'文字',3:'图片',34:'语音',37:'好友请求',42:'名片',43:'视频',47:'表情',48:'位置',49:'应用/文件',50:'通话',62:'短视频',10000:'系统',10002:'系统'};
+
+function headers() {
+  const t = localStorage.getItem('apiToken');
+  return t ? {'X-Api-Token': t} : {};
+}
+async function api(path) {
+  const r = await fetch(path, {headers: headers()});
+  if (r.status === 401) { alert('需要 API Token，请点击“设置 API Token”'); throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function fmtTime(v) { return v ? String(v).replace('T', ' ').slice(0, 19) : ''; }
+function dtParam(id) {
+  const v = $(id).value;
+  return v ? v.replace('T', ' ') + ':00' : '';
+}
+
+async function loadStatus() {
+  try {
+    const s = await api('/api/collector/status');
+    $('status').textContent = `采集状态: ${s.state} | 模式: ${s.mode} | 已持久化 position: ${s.persistedPosition} | 本次收到: ${s.receivedCount}`
+      + (s.lastError ? ` | 最近错误: ${s.lastError}` : '');
+  } catch (e) { $('status').textContent = '状态读取失败'; }
+}
+async function loadConversations() {
+  try {
+    const list = await api('/api/conversations');
+    const sel = $('conversation');
+    list.forEach(c => {
+      const o = document.createElement('option');
+      o.value = c.conversationId;
+      o.textContent = `${c.conversationId} (${c.messageCount})`;
+      sel.appendChild(o);
+    });
+  } catch (e) {}
+}
+async function load() {
+  const q = new URLSearchParams({page, size});
+  if ($('conversation').value) q.set('conversationId', $('conversation').value);
+  if ($('type').value) q.set('messageType', $('type').value);
+  if ($('sender').value) q.set('senderId', $('sender').value);
+  if ($('keyword').value) q.set('keyword', $('keyword').value);
+  if (dtParam('from')) q.set('from', dtParam('from'));
+  if (dtParam('to')) q.set('to', dtParam('to'));
+  const data = await api('/api/messages?' + q.toString());
+  total = data.total;
+  $('pageInfo').textContent = `第 ${page} 页 / 共 ${total} 条`;
+  const tbody = $('rows'); tbody.innerHTML = '';
+  data.records.forEach(m => {
+    const tr = document.createElement('tr');
+    const cells = [fmtTime(m.messageTime), m.conversationId || '', m.senderId || '(未知)',
+      (typeNames[m.messageType] || '未知') + '(' + m.messageType + ')',
+      m.contentText || '', m.position, m.processingStatus];
+    cells.forEach((v, i) => {
+      const td = document.createElement('td');
+      if (i === 4) td.className = 'content';
+      td.textContent = v;
+      tr.appendChild(td);
+    });
+    tr.onclick = () => showDetail(m.id);
+    tbody.appendChild(tr);
+  });
+  loadStatus();
+}
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function showDetail(id) {
+  const m = await api('/api/messages/' + id);
+  const atts = await api('/api/messages/' + id + '/attachments');
+  $('detail').style.display = 'block';
+  let html = '<h4>附件</h4>';
+  if (!atts.length) html += '<p>无附件</p>';
+  atts.forEach(a => {
+    html += `<p><span class="tag">${esc(a.mediaKind)}</span> ${esc(a.originalName || '')} `
+      + `状态: ${esc(a.status)} 大小: ${a.sizeBytes ?? '-'} 重试: ${a.retryCount} `
+      + (a.status === 'SUCCESS'
+          ? `<a href="#" onclick="downloadAtt(${a.id});return false;">下载</a>`
+          : `<a href="#" onclick="retryAtt(${a.id});return false;">重试下载</a>`)
+      + (a.lastError ? `<br><small>${esc(a.lastError)}</small>` : '') + '</p>';
+  });
+  $('attachments').innerHTML = html;
+  try { $('raw').textContent = JSON.stringify(JSON.parse(m.rawJson), null, 2); }
+  catch (e) { $('raw').textContent = m.rawJson; }
+  $('detail').scrollIntoView({behavior: 'smooth'});
+}
+async function downloadAtt(id) {
+  const r = await fetch('/api/attachments/' + id + '/download', {headers: headers()});
+  if (!r.ok) { alert('下载失败 HTTP ' + r.status); return; }
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'attachment-' + id;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+async function retryAtt(id) {
+  const r = await fetch('/api/attachments/' + id + '/retry',
+    {method: 'POST', headers: headers()});
+  alert(r.ok ? '已提交重试，稍后刷新详情查看' : '重试提交失败 HTTP ' + r.status);
+}
+$('search').onclick = () => { page = 1; load(); };
+$('prev').onclick = () => { if (page > 1) { page--; load(); } };
+$('next').onclick = () => { if (page * size < total) { page++; load(); } };
+$('tokenBtn').onclick = () => {
+  const t = prompt('输入 APP_API_TOKEN（留空清除）', localStorage.getItem('apiToken') || '');
+  if (t === null) return;
+  if (t) localStorage.setItem('apiToken', t); else localStorage.removeItem('apiToken');
+  load();
+};
+loadConversations().then(load);
+</script>
+</body>
+</html>

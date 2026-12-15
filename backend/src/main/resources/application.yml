@@ -1,0 +1,80 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: wechat-message-platform
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:wechat_platform}?useUnicode=true&characterEncoding=utf8mb4&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  servlet:
+    multipart:
+      max-file-size: 32MB
+      max-request-size: 34MB
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+# ---------------------------------------------------------------------------
+# WeRC connection (direct mode: this backend runs on the same Windows machine
+# as WeRC, or at least can reach the WeRC loopback API).
+# Get base-url / account-id / token from the WeRC desktop app:
+#   Bot 接入 -> 启动并授权 Bot -> copy the generated connection config.
+# NEVER commit a real token. Prefer environment variables.
+# ---------------------------------------------------------------------------
+werc:
+  # Set to false when this backend only receives messages pushed by the
+  # standalone collector client (cross-machine mode, see collector/).
+  enabled: ${WERC_ENABLED:true}
+  base-url: ${WERC_BASE_URL:http://127.0.0.1:5031}
+  account-id: ${WERC_ACCOUNT_ID:}
+  token: ${WERC_TOKEN:}
+  # SSE (recommended) or POLLING (short-polling fallback)
+  mode: ${WERC_MODE:SSE}
+  # Only used the very first time (when no cursor row exists in the DB).
+  # 0 = replay from the earliest message WeRC has persisted.
+  # To only collect new messages, first check the current tail position with
+  # the polling endpoint and put that value here. See README.
+  initial-position: ${WERC_INITIAL_POSITION:0}
+  reconnect:
+    initial-delay-seconds: 2
+    max-delay-seconds: 60
+  polling:
+    interval-seconds: 3
+    limit: 100
+  media:
+    # Download image/file/video bodies from WeRC after the message is stored.
+    download-enabled: ${WERC_MEDIA_DOWNLOAD:true}
+    max-file-size-mb: 32
+    max-retries: 10
+    retry-scan-seconds: 60
+
+app:
+  # Local directory for attachment bodies (relative to the working directory
+  # unless an absolute path is given).
+  storage-dir: ${APP_STORAGE_DIR:./data/attachments}
+  # Optional: if set, /api/** query endpoints require header X-Api-Token.
+  # Strongly recommended when the backend is reachable beyond localhost.
+  api-token: ${APP_API_TOKEN:}
+  # Required for cross-machine mode: collector client must send this value in
+  # header X-Ingest-Key when pushing messages to /api/ingest/**.
+  # If empty, the ingest endpoints are disabled.
+  ingest-key: ${APP_INGEST_KEY:}
+
+logging:
+  level:
+    root: INFO
+    com.wxplatform: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
+  file:
+    name: ${LOG_FILE:./logs/wechat-message-platform.log}
