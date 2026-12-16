@@ -1,15 +1,30 @@
 @echo off
-rem Run the backend on Windows. Set environment variables first,
-rem see config\application-example.yml and README.md.
-rem Uses the prebuilt jar shipped in the ZIP when present; otherwise builds.
+rem Always rebuild from the checked-out source so a stale prebuilt JAR
+rem cannot silently run after the user pulls newer code.
 setlocal
-cd /d %~dp0..\backend
-if exist wechat-message-platform-1.0.0.jar (
-  java -jar wechat-message-platform-1.0.0.jar
-  goto :eof
+cd /d "%~dp0..\backend"
+
+echo [1/2] Building backend from current source...
+if exist mvnw.cmd (
+  call mvnw.cmd clean package -DskipTests
+) else (
+  call mvn clean package -DskipTests
 )
-if not exist target\wechat-message-platform-1.0.0.jar (
-  if exist mvnw.cmd (call mvnw.cmd -DskipTests package) else (call mvn -DskipTests package)
+if errorlevel 1 (
+  echo.
+  echo ERROR: Maven build failed. The previous JAR was NOT started.
+  pause
+  exit /b 1
 )
-java -jar target\wechat-message-platform-1.0.0.jar
-endlocal
+
+if not exist "target\wechat-message-platform-1.0.0.jar" (
+  echo ERROR: Build completed but target JAR was not found.
+  pause
+  exit /b 1
+)
+
+echo.
+echo [2/2] Starting freshly built backend...
+java -jar "target\wechat-message-platform-1.0.0.jar"
+set "APP_EXIT=%ERRORLEVEL%"
+endlocal & exit /b %APP_EXIT%
