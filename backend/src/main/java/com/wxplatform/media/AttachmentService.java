@@ -129,15 +129,23 @@ public class AttachmentService {
             return attachment != null && "SUCCESS".equals(attachment.getStatus());
         }
         try {
-            // Step 1: POST prepare (WeRC downloads from WeChat + caches 24h).
-            wercClient.prepareMedia(attachment.getMediaKind(), attachment.getPosition()).block();
-            // Step 2: GET read the cached bytes. storeStream must run inside
-            // the exchange handler (see WercClient.downloadMedia): consuming
-            // the body after the exchange Mono completes reads 0 bytes.
-            StoredFile stored = wercClient.downloadMedia(
-                    attachment.getMediaKind(), attachment.getPosition(),
-                    download -> storeStream(attachment, download.headers(), download.body()))
-                    .block();
+            // Incoming voice uses WeRC's dedicated GET endpoint. It has no
+            // prepare step and returns decoded audio/wav. Other media retain
+            // the existing POST-prepare + GET-read contract.
+            StoredFile stored;
+            if ("VOICE".equals(attachment.getMediaKind())) {
+                stored = wercClient.downloadVoice(
+                        attachment.getPosition(),
+                        download -> storeStream(attachment, download.headers(), download.body()))
+                        .block();
+            } else {
+                wercClient.prepareMedia(
+                        attachment.getMediaKind(), attachment.getPosition()).block();
+                stored = wercClient.downloadMedia(
+                        attachment.getMediaKind(), attachment.getPosition(),
+                        download -> storeStream(attachment, download.headers(), download.body()))
+                        .block();
+            }
             if (stored == null) {
                 throw new IllegalStateException("empty media response");
             }
@@ -197,7 +205,8 @@ public class AttachmentService {
         String originalName = resolveOriginalName(attachment, headers);
         String extension = resolveExtension(attachment, originalName);
         String contentType = headers.getContentType() == null
-                ? null : headers.getContentType().toString();
+                ? ("VOICE".equals(attachment.getMediaKind()) ? "audio/wav" : null)
+                : headers.getContentType().toString();
         Path target = targetPath(attachment, extension);
         long maxBytes = wercProperties.getMedia().getMaxFileSizeMb() * 1024L * 1024L;
         try {
@@ -346,6 +355,7 @@ public class AttachmentService {
             ext = switch (attachment.getMediaKind()) {
                 case "IMAGE" -> "png";   // WeRC normalizes received images to PNG
                 case "VIDEO" -> "mp4";   // WeRC returns MP4 for type 43/62
+                case "VOICE" -> "wav";   // Dedicated voice endpoint decodes SILK to WAV
                 default -> null;
             };
         }
