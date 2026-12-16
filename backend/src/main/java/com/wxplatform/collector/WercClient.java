@@ -193,6 +193,37 @@ public class WercClient {
                 .timeout(Duration.ofMinutes(3));
     }
 
+
+    /** Read local offline ASR availability; this does not install or start a model. */
+    public Mono<String> getAsrStatus() {
+        return webClient.get()
+                .uri("/api/v1/audio/asr-status")
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(String.class)
+                .timeout(Duration.ofSeconds(30));
+    }
+
+    /** Transcribe an already received native voice message using WeRC's local model. */
+    public Mono<String> transcribeReceivedVoice(long position, String model, String language) {
+        java.util.Map<String, Object> request = java.util.Map.of(
+                "account_id", properties.getAccountId(),
+                "source", java.util.Map.of("kind", "received", "position", position),
+                "model", model,
+                "language", language,
+                "request_id", java.util.UUID.randomUUID().toString());
+        return webClient.post()
+                .uri("/api/v1/audio/transcribe")
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .bodyValue(request)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(String.class)
+                .timeout(Duration.ofMinutes(11));
+    }
+
     private static String maskAccount(String accountId) {
         if (accountId == null || accountId.length() <= 4) {
             return "****";
