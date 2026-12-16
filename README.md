@@ -140,6 +140,7 @@ wechat-message-platform/
 | `WERC_INITIAL_POSITION` | 首次运行起始 position（之后以 DB 游标为准） | 0 |
 | `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
 | `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
+| `WERC_TOKEN` 所需权限 | 自动语音转写额外需要 `operations:create` 与 `media:read` | — |
 | `APP_API_TOKEN` | 查询 API 鉴权（X-Api-Token），对外服务必填 | 空 |
 | `APP_INGEST_KEY` | 采集客户端推送鉴权（X-Ingest-Key） | 空（ingest 禁用） |
 | `SERVER_PORT` | 后端端口 | 8080 |

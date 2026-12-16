@@ -50,17 +50,20 @@ public class AttachmentService {
     private final WercProperties wercProperties;
     private final AppProperties appProperties;
     private final WxAttachmentMapper attachmentMapper;
+    private final VoiceTranscriptionService voiceTranscriptionService;
     private final ExecutorService downloadExecutor;
     private final AtomicBoolean retryScanRunning = new AtomicBoolean(false);
 
     public AttachmentService(WercClient wercClient,
                              WercProperties wercProperties,
                              AppProperties appProperties,
-                             WxAttachmentMapper attachmentMapper) {
+                             WxAttachmentMapper attachmentMapper,
+                             VoiceTranscriptionService voiceTranscriptionService) {
         this.wercClient = wercClient;
         this.wercProperties = wercProperties;
         this.appProperties = appProperties;
         this.attachmentMapper = attachmentMapper;
+        this.voiceTranscriptionService = voiceTranscriptionService;
         // WeRC allows one media download at a time per profile (HTTP 429
         // otherwise), so downloads are serialized on a single thread.
         this.downloadExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -163,6 +166,9 @@ public class AttachmentService {
             log.info("attachment stored id={} kind={} position={} bytes={}",
                     attachment.getId(), attachment.getMediaKind(),
                     attachment.getPosition(), stored.sizeBytes());
+            if ("VOICE".equals(attachment.getMediaKind())) {
+                voiceTranscriptionService.transcribeAsync(attachment.getPosition());
+            }
             return true;
         } catch (RuntimeException e) {
             recordFailure(attachment, e);
