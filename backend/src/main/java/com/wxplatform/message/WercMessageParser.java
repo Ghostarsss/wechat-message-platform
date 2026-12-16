@@ -89,7 +89,7 @@ public class WercMessageParser {
 
         String contentText = extractContentText(root, message, messageType);
         LocalDateTime messageTime = parseObservedAt(text(payload, "observed_at"));
-        String processingStatus = messageType == 34 ? "UNSUPPORTED_PENDING" : "STORED";
+        String processingStatus = "STORED";
         ParsedMessage.AttachmentHint attachment = attachmentHint(root, messageType, appSubtype);
 
         return new ParsedMessage(
@@ -141,6 +141,10 @@ public class WercMessageParser {
         switch (messageType) {
             case 3:
                 return new ParsedMessage.AttachmentHint("IMAGE", name, extension, size);
+            case 34:
+                return new ParsedMessage.AttachmentHint("VOICE",
+                        firstNonBlank(name, "voice-" + root.path("position").asText("unknown") + ".wav"),
+                        firstNonBlank(extension, "wav"), size);
             case 43:
             case 62:
                 return new ParsedMessage.AttachmentHint("VIDEO", name, extension, size);
