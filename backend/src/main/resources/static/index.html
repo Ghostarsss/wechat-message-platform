@@ -16,6 +16,9 @@
   tr:hover { background: #fafafa; cursor: pointer; }
   #status { color: #555; font-size: 13px; }
   #detail { margin-top: 16px; border: 1px solid #ddd; padding: 12px; display: none; }
+  #preview { margin-top: 12px; width: 100%; min-height: 120px; }
+  #preview img, #preview video { max-width: 100%; max-height: 70vh; }
+  #preview iframe { width: 100%; height: 70vh; border: 1px solid #ddd; }
   pre { background: #111; color: #ddd; padding: 12px; overflow: auto; max-height: 420px; font-size: 12px; }
   .tag { background: #eef; border-radius: 4px; padding: 1px 6px; }
 </style>
@@ -56,6 +59,7 @@
 <div id="detail">
   <h3>消息详情</h3>
   <div id="attachments"></div>
+  <div id="preview"></div>
   <h4>原始 JSON</h4>
   <pre id="raw"></pre>
 </div>
@@ -142,8 +146,9 @@ async function showDetail(id) {
     html += `<p><span class="tag">${esc(a.mediaKind)}</span> ${esc(a.originalName || '')} `
       + `状态: ${esc(a.status)} 大小: ${a.sizeBytes ?? '-'} 重试: ${a.retryCount} `
       + (a.status === 'SUCCESS'
-          ? `<a href="#" onclick="downloadAtt(${a.id});return false;">下载</a>`
-          : `<a href="#" onclick="retryAtt(${a.id});return false;">重试下载</a>`)
+          ? `<button onclick="previewAtt(${a.id}, '${esc(a.mediaKind)}', '${esc(a.contentType || '')}')">预览</button> `
+            + `<button onclick="downloadAtt(${a.id}, '${esc(a.originalName || ('attachment-' + a.id))}')">下载</button>`
+          : `<button onclick="retryAtt(${a.id})">重试下载</button>`)
       + (a.lastError ? `<br><small>${esc(a.lastError)}</small>` : '') + '</p>';
   });
   $('attachments').innerHTML = html;
@@ -151,15 +156,44 @@ async function showDetail(id) {
   catch (e) { $('raw').textContent = m.rawJson; }
   $('detail').scrollIntoView({behavior: 'smooth'});
 }
-async function downloadAtt(id) {
-  const r = await fetch('/api/attachments/' + id + '/download', {headers: headers()});
-  if (!r.ok) { alert('下载失败 HTTP ' + r.status); return; }
-  const blob = await r.blob();
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'attachment-' + id;
-  a.click();
-  URL.revokeObjectURL(a.href);
+async function attachmentBlob(id, inline) {
+  const r = await fetch('/api/attachments/' + id + '/download' + (inline ? '?inline=true' : ''),
+    {headers: headers()});
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.blob();
+}
+async function downloadAtt(id, fileName) {
+  try {
+    const blob = await attachmentBlob(id, false);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || ('attachment-' + id);
+    document.body.appendChild(a); a.click(); a.remove();
+    // Do not revoke synchronously: some browsers have not started the download yet.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { alert('下载失败：' + e.message); }
+}
+async function previewAtt(id, kind, contentType) {
+  try {
+    const blob = await attachmentBlob(id, true);
+    const url = URL.createObjectURL(blob);
+    const host = $('preview');
+    host.innerHTML = '<h4>附件预览</h4><button id="closePreview">关闭预览</button><div id="previewBody"></div>';
+    $('closePreview').onclick = () => { host.innerHTML = ''; URL.revokeObjectURL(url); };
+    const body = $('previewBody');
+    const type = (contentType || blob.type || '').toLowerCase();
+    if (kind === 'IMAGE' || type.startsWith('image/')) {
+      const img = document.createElement('img'); img.src = url; body.appendChild(img);
+    } else if (kind === 'VIDEO' || type.startsWith('video/')) {
+      const video = document.createElement('video'); video.src = url; video.controls = true; body.appendChild(video);
+    } else if (type === 'application/pdf') {
+      const frame = document.createElement('iframe'); frame.src = url; body.appendChild(frame);
+    } else {
+      host.innerHTML = '<p>该文件类型不支持网页内预览，请直接下载。</p>';
+      URL.revokeObjectURL(url);
+    }
+  } catch (e) { alert('预览失败：' + e.message); }
 }
 async function retryAtt(id) {
   const r = await fetch('/api/attachments/' + id + '/retry',
