@@ -23,7 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thin client for the WeRC local HTTP API. Only read endpoints are used:
+ * Thin client for the WeChatBot local HTTP API. It never sends WeChat messages:
  * this platform never sends WeChat messages.
  *
  * Contract (WeRC docs/bot-client.md + contracts/openapi.json):
