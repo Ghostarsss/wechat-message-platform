@@ -161,6 +161,38 @@ public class WercClient {
                 .timeout(Duration.ofMinutes(3));
     }
 
+    /**
+     * Read an incoming voice message from WeRC's dedicated voice endpoint.
+     * Unlike image/file/video, this endpoint has no POST prepare step: WeRC
+     * returns the cached voice after decoding SILK to a playable WAV.
+     */
+    public <T> Mono<T> downloadVoice(long position,
+                                     Function<MediaDownload, T> handler) {
+        log.info("WeRC voice read GET /api/v1/messages/native/{}/voice account_id={}",
+                position, maskAccount(properties.getAccountId()));
+        return webClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/v1/messages/native/{position}/voice")
+                        .queryParam("account_id", properties.getAccountId())
+                        .build(position))
+                .accept(MediaType.parseMediaType("audio/wav"), MediaType.APPLICATION_OCTET_STREAM)
+                .exchangeToMono(response -> {
+                    log.info("WeRC voice read response position={} status={} contentType={} contentLength={}",
+                            position, response.statusCode().value(),
+                            response.headers().contentType().orElse(null),
+                            response.headers().contentLength().orElse(-1L));
+                    if (response.statusCode().isError()) {
+                        return toError(response).flatMap(Mono::error);
+                    }
+                    MediaDownload download = new MediaDownload(
+                            response.headers().asHttpHeaders(),
+                            response.bodyToFlux(DataBuffer.class));
+                    return Mono.fromCallable(() -> handler.apply(download))
+                            .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+                })
+                .timeout(Duration.ofMinutes(3));
+    }
+
     private static String maskAccount(String accountId) {
         if (accountId == null || accountId.length() <= 4) {
             return "****";

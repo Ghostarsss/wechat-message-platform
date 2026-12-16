@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS wx_attachment (
     message_id     BIGINT       NOT NULL COMMENT 'wx_message.id',
     account_id     VARCHAR(128) NOT NULL,
     position       BIGINT       NOT NULL COMMENT 'WeRC position, used to call the media endpoints',
-    media_kind     VARCHAR(16)  NOT NULL COMMENT 'IMAGE / FILE / VIDEO',
+    media_kind     VARCHAR(16)  NOT NULL COMMENT 'IMAGE / VOICE / FILE / VIDEO',
     original_name  VARCHAR(512) NULL COMMENT 'original file name from WeRC file metadata / Content-Disposition',
     extension      VARCHAR(32)  NULL,
     size_bytes     BIGINT       NULL COMMENT 'actual stored size; declared size before download',
