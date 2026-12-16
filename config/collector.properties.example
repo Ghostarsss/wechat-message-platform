@@ -1,0 +1,17 @@
+# Standalone collector (Windows host next to WeRC -> remote Spring Boot).
+# Copy to collector/collector.properties and fill in. Never commit secrets.
+
+# WeRC local API (from WeRC desktop: Bot 接入 -> generated connection config)
+werc.base-url=http://127.0.0.1:5031
+werc.account-id=acct_xxxxxxxx
+werc.token=paste-bot-token-here
+
+# Remote Spring Boot backend. Use HTTPS in production.
+server.base-url=https://your-server.example.com
+server.ingest-key=same-value-as-APP_INGEST_KEY-on-the-server
+
+# Download image/file/video bodies from WeRC and upload them to the server.
+collector.download-media=true
+# First run only; afterwards the position file wins.
+collector.initial-position=0
+collector.position-file=collector-position.txt
