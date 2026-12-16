@@ -127,7 +127,9 @@ public class MessageQueryController {
     }
 
     @GetMapping("/attachments/{id}/download")
-    public ResponseEntity<Resource> downloadAttachment(@PathVariable Long id) {
+    public ResponseEntity<Resource> downloadAttachment(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean inline) {
         WxAttachment attachment = attachmentMapper.selectById(id);
         if (attachment == null || !"SUCCESS".equals(attachment.getStatus())
                 || attachment.getStoragePath() == null) {
@@ -141,13 +143,18 @@ public class MessageQueryController {
                 ? file.getFileName().toString() : attachment.getOriginalName();
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8)
                 .replace("+", "%20");
-        MediaType mediaType = attachment.getContentType() == null
-                ? MediaType.APPLICATION_OCTET_STREAM
-                : MediaType.parseMediaType(attachment.getContentType());
+        MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        if (attachment.getContentType() != null) {
+            try {
+                mediaType = MediaType.parseMediaType(attachment.getContentType());
+            } catch (IllegalArgumentException ignored) {
+                // Bad upstream MIME metadata must not make a valid file undownloadable.
+            }
+        }
         return ResponseEntity.ok()
                 .contentType(mediaType)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename*=UTF-8''" + encoded)
+                        (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encoded)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(new FileSystemResource(file));
     }
