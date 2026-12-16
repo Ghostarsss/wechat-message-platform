@@ -17,14 +17,48 @@
 - 图片/文件/视频附件按 WeRC 官方两步接口（POST 准备 + GET 读取）下载到
   本地目录，MySQL 保存元数据；下载失败不丢消息，自动退避重试，可手动重试。
 - REST 查询 API：分页、群聊/发送人/类型/时间/关键字筛选、详情、附件、下载。
-- 内置管理页面：消息列表、筛选、详情、附件、原始 JSON、采集状态。
+- 内置管理页面：消息总览、采集状态、组合筛选、消息详情、附件预览/下载、
+  原始 JSON 查看与失败附件重试。
 - 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
   Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
   不需要把 WeRC 本机 API 暴露到公网。
 
-接口契约依据 WeRC 官方 `docs/bot-client.md` 与 `contracts/openapi.json`
-（核对版本 v1.2.16），细节见 `docs/werc-api-notes.md`。
-注意：消息流 `position` 与平台事件流 `event_id` 是两个不同游标，本系统只用前者。
+接口契约依据 WeRC 官方 `docs/bot-client.md` 与
+`contracts/openapi.json`（核对版本 v1.2.16），细节见
+`docs/werc-api-notes.md`。注意：消息流 `position` 与平台事件流
+`event_id` 是两个不同游标，本系统只用前者。
+
+## 管理页面使用说明
+
+启动后访问：**http://127.0.0.1:8080**
+
+### 首次进入
+
+1. 点击页面右上角「API Token」。
+2. 输入启动后端时配置的 `APP_API_TOKEN`，保存后页面会自动加载数据。
+3. Token 只保存在当前浏览器的本地存储中；不要在公共电脑上保存，也不要
+   将 Token 截图或发送给他人。更换 Token 后，在页面重新设置即可。
+
+### 日常查看
+
+- **消息记录**：默认按分页显示消息。点击任意一行打开详情。
+- **筛选**：可组合群聊、消息类型、发送人、关键词和时间范围查询；
+  「重置」会清空筛选条件。
+- **采集状态**：页面顶部展示采集器状态、运行模式、已持久化位置和本次接收数量。
+- **附件**：下载成功的图片、视频和 PDF 可在页面内预览，也可下载到本地；
+  其他文件类型请使用下载。下载失败的附件可点击「重试下载」。
+- **原始 JSON**：详情底部保留 WeRC 原始消息数据，便于排查消息类型、
+  发送人字段和附件引用问题。
+
+### 状态说明
+
+- `SUCCESS`：附件已保存，可预览或下载。
+- `FAILED`：附件下载失败；可查看错误原因并手动重试。
+- `UNSUPPORTED_PENDING`：当前版本暂不处理该类型，例如语音本体；
+  这不代表消息记录丢失。
+- 消息处理状态与附件下载状态是两套状态，不要混为一谈。
+
+管理页面是轻量内置页面，不需要单独安装 Node.js 或启动前端开发服务器。
 
 ## 目录结构
 
@@ -79,8 +113,8 @@ wechat-message-platform/
    Linux/macOS：`./scripts/start.sh`（首次会自动 Maven 打包；
    没有 Maven 时使用 `backend/mvnw`）。
 
-5. 打开 http://127.0.0.1:8080 查看管理页面，在测试群发消息验证采集。
-   采集状态也可查 `GET /api/collector/status`（带 `X-Api-Token` 头）。
+5. 打开 http://127.0.0.1:8080，按上面的管理页面说明设置 API Token，
+   然后在测试群发送消息验证采集。
 
 ## 跨机器模式（Windows 采集 → Linux 服务器）
 
@@ -118,7 +152,7 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 | `GET /api/health` | 健康检查 |
 | `GET /api/collector/status` | 采集状态、已持久化 position、最近错误 |
 | `GET /api/conversations` | 会话列表与消息数 |
-| `GET /api/messages?page&size&conversationId&senderId&messageType&keyword&from&to` | 分页查询（size≤200） |
+| `GET /api/messages?page&size&conversationId&senderId&messageType&keyword&from&to` | 分页查询 |
 | `GET /api/messages/{id}` | 消息详情（含原始 JSON） |
 | `GET /api/messages/{id}/attachments` | 消息附件列表 |
 | `GET /api/attachments/{id}/download` | 下载附件本体 |
@@ -151,13 +185,12 @@ cd backend && ./mvnw test
 2026-12-14 实际结果：`mvn clean verify` 成功，17 个测试全部通过；
 `sql/schema.sql` 已在 MariaDB 10.11 上实际执行验证（建表、幂等重跑、
 唯一键与外键），MySQL 8 本体与 Docker Compose 未在此环境验证。
-ZIP 内附已打包的 `backend/wechat-message-platform-1.0.0.jar`，
-配置好环境变量后可直接 `java -jar` 运行，不必先装 Maven。
 
 **真实 WeRC 联调需要在装有微信 + WeRC 的 Windows 机器上按
 `tests/README.md` 的清单人工执行**；Mock 测试通过不等于真实联调通过。
-已知限制：语音不处理（标记待处理）；表情本体第一阶段不下载；
-群消息发送人在 WeRC 后台确认前可能为空（原始 JSON 完整保留）。
+已知限制：语音本体当前不处理（消息记录保留并标记待处理）；
+表情本体第一阶段不下载；群消息发送人在 WeRC 后台确认前可能为空
+（原始 JSON 完整保留）。
 
 ## 安全说明
 
