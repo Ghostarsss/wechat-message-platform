@@ -9,7 +9,7 @@
 - 本机 HTTP API 默认 `http://127.0.0.1:5031`，只监听回环地址。
 - 所有接口 `Authorization: Bearer <token>`。令牌在 WeRC 桌面端
   「Bot 接入 → 启动并授权 Bot」后生成的连接配置里，与 `account_id`、地址一起提供。
-- 本项目只需要读权限：`messages:read`、`media:read`、`media:write`
+- 本项目需要 `messages:read`、`media:read`、`media:write`；自动语音转写额外需要 `operations:create`
   （media:write 用于触发 WeRC 下载并缓存附件本体，不发送任何消息）。
   本项目不调用任何发送接口，不自动回复。
 
@@ -111,3 +111,13 @@ GET  /api/v1/messages/native/{position}/{image|file|video}?account_id={account_i
   `429` 表示另一媒体下载正在进行，稍后重试。本项目据此区分
   `UNSUPPORTED` 与可重试 `FAILED`。
 - 因为缓存只有 24 小时，本项目在消息入库后立即下载，并对失败做退避重试。
+
+
+## 语音转写（WeChatBot 本机离线 ASR）
+
+WeChatBot v1.2.16 契约明确提供：
+- `GET /api/v1/audio/asr-status`：检查本机 ASR 组件和已安装模型；
+- `POST /api/v1/audio/transcribe`：使用 `source: {kind:"received", position}` 转写已接收语音，返回 `text` 与分段结果。请求要求 `media:read`、`operations:create`，模型必须先安装；识别在 WeChatBot 本机执行，最大 600 秒。
+- Java 在 WAV 附件下载成功后异步调用该接口，成功文本写入 `wx_message.content_text`，并将处理状态更新为 `TRANSCRIBED`。识别失败不影响消息和音频入库。
+- 工作台每 4 秒静默刷新消息、每 20 秒刷新会话列表；保留已有行节点，不清空表格，因此不会整页闪屏。
+- 识别结果为机器转写，重要客户信息仍应人工校对。

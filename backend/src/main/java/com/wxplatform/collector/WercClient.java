@@ -2,6 +2,7 @@ package com.wxplatform.collector;
 
 import com.wxplatform.config.WercProperties;
 import org.springframework.core.ParameterizedTypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -18,6 +19,8 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.function.Function;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Thin client for the WeRC local HTTP API. Only read endpoints are used:
@@ -191,6 +194,44 @@ public class WercClient {
                             .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
                 })
                 .timeout(Duration.ofMinutes(3));
+    }
+
+    /**
+     * Runs WeChatBot's local offline ASR against an already received voice.
+     * The recognition runs on the Windows WeChatBot machine; no audio is uploaded.
+     */
+    public Mono<String> transcribeReceivedVoice(long position) {
+        return webClient.get()
+                .uri("/api/v1/audio/asr-status")
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(JsonNode.class)
+                .flatMap(status -> {
+                    JsonNode models = status.path("models");
+                    if (!status.path("available").asBoolean(false)
+                            || !models.isArray() || models.isEmpty()) {
+                        return Mono.error(new IllegalStateException(
+                                "WeChatBot 离线语音识别不可用或尚未安装模型"));
+                    }
+                    String model = models.get(0).asText();
+                    Map<String, Object> body = Map.of(
+                            "account_id", properties.getAccountId(),
+                            "source", Map.of("kind", "received", "position", position),
+                            "model", model,
+                            "language", "zh",
+                            "request_id", UUID.randomUUID().toString());
+                    return webClient.post()
+                            .uri("/api/v1/audio/transcribe")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(body)
+                            .retrieve()
+                            .onStatus(HttpStatusCode::isError, this::toError)
+                            .bodyToMono(JsonNode.class)
+                            .timeout(Duration.ofMinutes(11))
+                            .map(result -> result.path("text").asText(""));
+                })
+                .timeout(Duration.ofMinutes(12));
     }
 
     private static String maskAccount(String accountId) {
