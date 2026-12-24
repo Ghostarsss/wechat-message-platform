@@ -1,6 +1,7 @@
 package com.wxplatform.group;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -83,7 +84,7 @@ public class GroupAdminController {
         if (body.has("projectIds")) {
             replaceProjects(id, body);
         }
-        db.audit("group_registered", Db.ADMIN, Db.map("groupId", id, "conversationId", conversation));
+        db.audit("group_registered", Actor.name(), Db.map("groupId", id, "conversationId", conversation));
         return Db.map("id", id);
     }
 
@@ -117,7 +118,7 @@ public class GroupAdminController {
         boolean enabled = body.get("enabled").asBoolean();
         groupService.lock(groupId);
         db.update("UPDATE wx_group SET collection_enabled = ? WHERE id = ?", enabled, groupId);
-        db.audit("group_collection_changed", Db.ADMIN, Db.map("groupId", groupId, "enabled", enabled));
+        db.audit("group_collection_changed", Actor.name(), Db.map("groupId", groupId, "enabled", enabled));
         return Db.map("saved", true);
     }
 
@@ -174,7 +175,7 @@ public class GroupAdminController {
                     + "WHERE m.id = ? AND gp.project_id = ?", messageId, projectId),
                     "项目没有关联到这条消息所在的群");
             db.update("INSERT INTO wx_message_project (message_id, project_id, assigned_by, created_at) "
-                    + "VALUES (?, ?, ?, ?)", messageId, projectId, Db.ADMIN, LocalDateTime.now());
+                    + "VALUES (?, ?, ?, ?)", messageId, projectId, Actor.name(), LocalDateTime.now());
         }
         return Db.map("saved", true);
     }

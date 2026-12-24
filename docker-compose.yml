@@ -43,6 +43,10 @@ services:
       WERC_SEND_ENABLED: ${WERC_SEND_ENABLED:-false}
       APP_API_TOKEN: ${APP_API_TOKEN:-}
       APP_INGEST_KEY: ${APP_INGEST_KEY:-}
+      # 仅当必须用 http://内网IP 访问网页时设为 false
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
+      # 前面有 Nginx/Caddy 等 HTTPS 代理时设为 framework
+      FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
       APP_STORAGE_DIR: /app/data/attachments
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       APP_SECRET_FILE: /app/data/secret/ai-config.key

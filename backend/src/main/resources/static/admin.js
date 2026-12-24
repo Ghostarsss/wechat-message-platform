@@ -30,14 +30,11 @@ const Admin = (() => {
 
   async function api(path, method = 'GET', body) {
     const headers = {};
-    const token = localStorage.getItem('apiToken');
-    if (token) headers['X-Api-Token'] = token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, {
+    const response = await Auth.fetch(path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body)
     });
     const data = await response.json().catch(() => null);
-    if (response.status === 401) throw new Error('API Token 缺失或不正确，请点击右上角重新填写');
     if (!response.ok) throw new Error(data?.message || '请求失败（HTTP ' + response.status + '）');
     return data;
   }
@@ -132,14 +129,7 @@ const Admin = (() => {
 
   function start() {
     $('tabs').replaceChildren(...tabs.map(t => h('button', {type: 'button', 'data-id': t.id, onclick: () => open(t.id)}, t.title)));
-    $('tokenBtn').onclick = () => {
-      const token = prompt('请输入服务端配置的 APP_API_TOKEN。Token 仅保存在当前浏览器。', localStorage.getItem('apiToken') || '');
-      if (token === null) return;
-      if (token.trim()) localStorage.setItem('apiToken', token.trim());
-      else localStorage.removeItem('apiToken');
-      notice('');
-      refresh();
-    };
+    $('logoutBtn').onclick = () => Auth.logout();
     const wanted = location.hash.slice(1);
     open(tabs.some(t => t.id === wanted) ? wanted : tabs[0].id);
   }

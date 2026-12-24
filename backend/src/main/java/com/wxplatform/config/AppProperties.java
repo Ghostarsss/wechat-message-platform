@@ -7,7 +7,7 @@ public class AppProperties {
 
     /** Attachment body directory (relative paths resolve from the working dir). */
     private String storageDir = "./data/attachments";
-    /** Optional X-Api-Token for query endpoints. Empty = no auth (localhost only!). */
+    /** 创建首个管理员和脚本调用使用。为空时只能用账号登录。 */
     private String apiToken = "";
     /** X-Ingest-Key for collector pushes. Empty = ingest endpoints disabled. */
     private String ingestKey = "";

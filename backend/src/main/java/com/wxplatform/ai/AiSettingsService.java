@@ -1,6 +1,7 @@
 package com.wxplatform.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -51,7 +52,7 @@ public class AiSettingsService {
     public void save(JsonNode body) {
         AiSettings settings = merge(body);
         db.saveSetting(KEY, settings);
-        db.audit("ai_settings_updated", Db.ADMIN, Db.map("baseUrl", settings.baseUrl(),
+        db.audit("ai_settings_updated", Actor.name(), Db.map("baseUrl", settings.baseUrl(),
                 "chatModel", settings.chatModel(), "hasKey", settings.hasKey(),
                 "replyEnabled", settings.replyEnabled(), "requireApproval", settings.requireApproval()));
     }

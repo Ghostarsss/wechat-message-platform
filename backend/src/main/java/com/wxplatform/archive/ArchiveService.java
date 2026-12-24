@@ -1,5 +1,6 @@
 package com.wxplatform.archive;
 
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -52,7 +53,7 @@ public class ArchiveService {
     public void setRetention(long groupId, Integer days) {
         groups.lock(groupId);
         db.update("UPDATE wx_group SET retention_days = ? WHERE id = ?", days, groupId);
-        db.audit("group_retention_changed", Db.ADMIN, Db.map("groupId", groupId, "retentionDays", days));
+        db.audit("group_retention_changed", Actor.name(), Db.map("groupId", groupId, "retentionDays", days));
     }
 
     /** What a purge would delete now. */
@@ -80,7 +81,7 @@ public class ArchiveService {
                 Math.max(throughPosition, Db.number(group, "purgeBeforePosition")), groupId);
         delete("account_id = ? AND conversation_id = ? AND position <= ?",
                 group.get("accountId"), group.get("conversationId"), throughPosition);
-        db.audit("group_archive_purged", Db.ADMIN, Db.map("groupId", groupId,
+        db.audit("group_archive_purged", Actor.name(), Db.map("groupId", groupId,
                 "throughPosition", throughPosition, "messageCount", plan.get("messageCount"),
                 "attachmentCount", plan.get("attachmentCount")));
         return plan;

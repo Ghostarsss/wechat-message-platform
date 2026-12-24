@@ -1,6 +1,7 @@
 package com.wxplatform.outbox;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -77,7 +78,7 @@ public class OutboxService {
         return db.insert("INSERT INTO wx_outbox (group_id, project_id, body, status, delivery_key, "
                         + "attempt_count, next_attempt_at, created_by, created_at) "
                         + "VALUES (?, ?, ?, 'pending_review', ?, 0, ?, ?, ?)",
-                groupId, projectId, body, UUID.randomUUID().toString(), now, Db.ADMIN, now);
+                groupId, projectId, body, UUID.randomUUID().toString(), now, Actor.name(), now);
     }
 
     /** Add a generated message. Approved ones are sent without review. */
@@ -97,12 +98,12 @@ public class OutboxService {
     public void review(long itemId, boolean approve, String note) {
         int changed = db.update("UPDATE wx_outbox SET status = ?, reviewed_by = ?, reviewed_at = ?, "
                         + "review_note = ?, next_attempt_at = ? WHERE id = ? AND status = 'pending_review'",
-                approve ? "approved" : "rejected", Db.ADMIN, LocalDateTime.now(), note,
+                approve ? "approved" : "rejected", Actor.name(), LocalDateTime.now(), note,
                 LocalDateTime.now(), itemId);
         if (changed != 1) {
             throw ApiException.conflict("记录不存在或已经审核");
         }
-        db.audit(approve ? "outbox_approved" : "outbox_rejected", Db.ADMIN, Db.map("outboxId", itemId));
+        db.audit(approve ? "outbox_approved" : "outbox_rejected", Actor.name(), Db.map("outboxId", itemId));
     }
 
     /** Deliver a failed or unconfirmed item again with its original key. */
@@ -114,7 +115,7 @@ public class OutboxService {
         if (changed != 1) {
             throw ApiException.conflict("只有发送失败或结果未知的消息可以重试");
         }
-        db.audit("outbox_retried", Db.ADMIN, Db.map("outboxId", itemId));
+        db.audit("outbox_retried", Actor.name(), Db.map("outboxId", itemId));
     }
 
     /** Next approved item of an account, or null. Paused groups are held back. */

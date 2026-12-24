@@ -27,9 +27,6 @@ import java.util.Objects;
 @Component
 public class Db {
 
-    /** The platform has a single administrator (X-Api-Token). */
-    public static final String ADMIN = "admin";
-
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
 

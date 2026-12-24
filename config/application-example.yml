@@ -24,6 +24,8 @@ WERC_SEND_ENABLED: "false"  # "true" = send messages approved in the admin page
 # --- This backend ---
 SERVER_PORT: 8080
 APP_STORAGE_DIR: ./data/attachments
-APP_API_TOKEN: "set-a-long-random-string"   # protects query APIs
+APP_API_TOKEN: "set-a-long-random-string"   # 创建首个管理员时使用，也可供脚本调用接口
+APP_COOKIE_SECURE: "true"   # 仅当必须用 http://内网IP 访问网页时设为 "false"
+FORWARD_HEADERS: none       # 前面有 HTTPS 反向代理时设为 framework
 APP_INGEST_KEY: "set-another-long-random-string"  # only for collector mode
 APP_SECRET_KEY: ""  # optional: base64 of 32 random bytes; empty = key file under ./data/secret

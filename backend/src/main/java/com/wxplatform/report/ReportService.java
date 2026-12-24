@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.wxplatform.ai.AiClient;
 import com.wxplatform.ai.AiSettings;
 import com.wxplatform.ai.AiSettingsService;
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -76,7 +77,7 @@ public class ReportService {
             Inputs.check(db.exists("SELECT id FROM wx_group WHERE id = ?", groupId), "群不存在");
         }
         db.saveSetting(SCHEDULE, schedule);
-        db.audit("report_schedule_updated", Db.ADMIN, schedule);
+        db.audit("report_schedule_updated", Actor.name(), schedule);
     }
 
     public Set<String> running() {
@@ -94,7 +95,7 @@ public class ReportService {
         if (!aiSettings.current().hasKey()) {
             throw ApiException.badRequest("请先在“AI 助手”填写 AI Key");
         }
-        if (!submit(type, () -> generate(type, ZonedDateTime.now(), Db.ADMIN))) {
+        if (!submit(type, () -> generate(type, ZonedDateTime.now(), Actor.name()))) {
             throw ApiException.conflict("这份报告正在生成，请稍后刷新");
         }
     }

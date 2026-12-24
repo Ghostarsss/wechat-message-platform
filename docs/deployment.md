@@ -73,7 +73,7 @@ java -jar target/wechat-message-platform-1.0.0.jar
 见 `config/application-example.yml` 与 `backend/src/main/resources/application.yml`
 注释。关键项：`WERC_ENABLED`、`WERC_BASE_URL`、`WERC_ACCOUNT_ID`、`WERC_TOKEN`、
 `WERC_MODE`（SSE/POLLING）、`WERC_INITIAL_POSITION`、`DB_*`、
-`APP_STORAGE_DIR`、`APP_API_TOKEN`、`APP_INGEST_KEY`、`SERVER_PORT`。
+`APP_STORAGE_DIR`、`APP_API_TOKEN`、`APP_COOKIE_SECURE`、`FORWARD_HEADERS`、`APP_INGEST_KEY`、`SERVER_PORT`。
 
 ## 日志
 

@@ -3,6 +3,7 @@ package com.wxplatform.api;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wxplatform.common.Secrets;
 import com.wxplatform.config.AppProperties;
 import com.wxplatform.media.AttachmentService;
 import com.wxplatform.message.MessagePersistenceService;
@@ -219,7 +220,7 @@ public class IngestController {
                     "code", "INGEST_DISABLED",
                     "message", "app.ingest-key (APP_INGEST_KEY) is not configured"));
         }
-        if (provided == null || !ApiAuthFilter.constantTimeEquals(expected, provided)) {
+        if (!Secrets.matches(expected, provided)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
                     "code", "UNAUTHORIZED", "message", "missing or invalid X-Ingest-Key"));
         }

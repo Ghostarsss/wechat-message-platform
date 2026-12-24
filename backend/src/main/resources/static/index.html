@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f5f7fb">
-<title>消息工作台 · 微信群消息采集平台</title>
+<title>消息总览 · 微信机器人管理后台</title>
 <style>
 :root{color-scheme:light;--bg:#f5f7fb;--surface:#fff;--ink:#172033;--muted:#718096;--line:#e6eaf1;--primary:#5367d9;--primary-dark:#4053c2;--soft:#eef1ff;--green:#16845b;--green-bg:#e9f7f0;--amber:#a56a12;--amber-bg:#fff5df;--red:#c34d54;--red-bg:#fff0f0;--shadow:0 12px 36px rgba(27,39,71,.06)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
@@ -27,8 +27,8 @@ button,input,select{font:inherit}button{cursor:pointer}.app{max-width:1500px;mar
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand"><div class="brand-mark">✳</div><div><h1>消息工作台</h1><p>微信群消息采集与资料归档</p></div></div>
-    <div class="top-actions"><a class="btn" href="admin.html" style="text-decoration:none">管理后台</a><button class="btn" id="refreshBtn">↻ 刷新</button><button class="btn primary" id="tokenBtn">⚿ API Token</button></div>
+    <div class="brand"><div class="brand-mark">✳</div><div><h1>微信机器人管理后台</h1><p>微信群消息采集与资料归档</p></div></div>
+    <div class="top-actions"><a class="btn" href="admin.html" style="text-decoration:none">管理后台</a><button class="btn" id="refreshBtn">↻ 刷新</button><button class="btn" id="logoutBtn">退出登录</button></div>
   </header>
 
   <section class="intro">
@@ -45,7 +45,7 @@ button,input,select{font:inherit}button{cursor:pointer}.app{max-width:1500px;mar
     </div>
   </section>
 
-  <div class="notice" id="authNotice">当前尚未完成 API 身份验证。请点击右上角「API Token」填写服务端配置的 APP_API_TOKEN。</div>
+  <div class="notice" id="authNotice">当前账号没有查看消息的权限。</div>
 
   <section class="panel">
     <div class="panel-head"><div><h3>消息记录</h3><p>选择一条消息可查看完整内容、附件和原始数据。</p></div><span class="type-tag" id="resultCount">等待加载</span></div>
@@ -77,14 +77,14 @@ button,input,select{font:inherit}button{cursor:pointer}.app{max-width:1500px;mar
       <div class="section-title">原始消息 JSON</div><pre class="raw" id="raw"></pre>
     </div>
   </section>
-  <div class="footer">消息工作台 · 消息采集与归档，发送和其他业务设置在管理后台</div>
+  <div class="footer">消息采集与归档。发送和其他业务设置在管理后台。</div>
 </div>
+<script src="auth.js"></script>
 <script>
 let page=1;const size=20;let total=0;let selectedMessage=null;let authPrompted=false;
 const $=id=>document.getElementById(id);
 const typeNames={1:'文字',3:'图片',34:'语音',37:'好友请求',42:'名片',43:'视频',47:'表情',48:'位置',49:'应用 / 文件',50:'通话',62:'短视频',10000:'系统',10002:'系统'};
-function headers(){const t=localStorage.getItem('apiToken');return t?{'X-Api-Token':t}:{}}
-async function api(path,options={}){const r=await fetch(path,{...options,headers:{...headers(),...(options.headers||{})}});if(r.status===401||r.status===403){$('authNotice').classList.add('show');$('liveDot').className='dot warn';$('liveText').textContent='需要身份验证';throw new Error('AUTH_REQUIRED')}if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function api(path,options={}){const r=await Auth.fetch(path,options);if(r.status===401||r.status===403){$('authNotice').classList.add('show');$('liveDot').className='dot warn';$('liveText').textContent='没有权限';throw new Error('AUTH_REQUIRED')}if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 function fmtTime(v){return v?String(v).replace('T',' ').slice(0,19):'—'}
 function dtParam(id){const v=$(id).value;return v?v.replace('T',' ')+':00':''}
 function statusClass(v){const s=String(v||'').toUpperCase();if(['SUCCESS','COMPLETED','DONE','PROCESSED'].includes(s))return'success';if(['FAILED','ERROR'].includes(s))return'failed';return'pending'}
@@ -149,11 +149,11 @@ function addMeta(label,value){const d=document.createElement('div');d.className=
 function actionButton(label,fn,primary=false){const b=document.createElement('button');b.className='btn small'+(primary?' primary':'');b.textContent=label;b.addEventListener('click',fn);return b}
 async function showDetail(id){try{const [m,atts]=await Promise.all([api('/api/messages/'+id),api('/api/messages/'+id+'/attachments')]);selectedMessage=id;$('detail').classList.add('open');$('preview').style.display='none';$('preview').innerHTML='';$('messageMeta').innerHTML='';addMeta('消息时间',fmtTime(m.messageTime));addMeta('群聊 / 会话',groupNames[m.conversationId]?groupNames[m.conversationId]+' · '+m.conversationId:m.conversationId||'未知');addMeta('发送人',memberNames[m.senderId]?memberNames[m.senderId]+' · '+m.senderId:m.senderId||'未知');loadMessageProjects(id);addMeta('消息类型',(typeNames[m.messageType]||'其他')+' ('+m.messageType+')');addMeta('消息位置',m.position);addMeta('处理状态',m.processingStatus);$('transcriptText').textContent=m.messageType===34?(m.contentText||'转写处理中，稍后自动显示；若长时间没有结果，请检查 WeChatBot 是否安装离线 ASR 模型及令牌权限。'):'这条消息不是语音消息。';$('attachments').innerHTML='';if(!atts.length){const p=document.createElement('p');p.style.color='var(--muted)';p.textContent='这条消息没有可下载的附件。';$('attachments').appendChild(p)}atts.forEach(a=>{const card=document.createElement('div');card.className='attachment';const info=document.createElement('div');info.className='attachment-info';const name=document.createElement('strong');name.textContent=a.originalName||a.mediaKind||'附件';const meta=document.createElement('small');meta.textContent=(a.mediaKind||'文件')+' · '+a.status+' · '+(a.sizeBytes==null?'大小未知':formatBytes(a.sizeBytes))+' · 重试 '+(a.retryCount??0)+' 次'+(a.lastError?' · '+a.lastError:'');info.append(name,meta);const actions=document.createElement('div');actions.className='attachment-actions';if(a.status==='SUCCESS'){actions.append(actionButton('预览',()=>previewAtt(a.id,a.mediaKind,a.contentType)),actionButton('下载',()=>downloadAtt(a.id,a.originalName||('attachment-'+a.id)),true))}else actions.append(actionButton('重试下载',()=>retryAtt(a.id),true));card.append(info,actions);$('attachments').appendChild(card)});try{$('raw').textContent=JSON.stringify(JSON.parse(m.rawJson),null,2)}catch(e){$('raw').textContent=m.rawJson||'无原始 JSON'}$('detail').scrollIntoView({behavior:'smooth',block:'start'})}catch(e){if(e.message!=='AUTH_REQUIRED')alert('读取消息详情失败：'+e.message)}}
 function formatBytes(n){if(n<1024)return n+' B';if(n<1048576)return(n/1024).toFixed(1)+' KB';return(n/1048576).toFixed(2)+' MB'}
-async function attachmentBlob(id,inline){const r=await fetch('/api/attachments/'+id+'/download'+(inline?'?inline=true':''),{headers:headers()});if(r.status===401||r.status===403){$('authNotice').classList.add('show');throw new Error('API Token 无效或无权限')}if(!r.ok)throw new Error('HTTP '+r.status);return r.blob()}
+async function attachmentBlob(id,inline){const r=await Auth.fetch('/api/attachments/'+id+'/download'+(inline?'?inline=true':''));if(r.status===401||r.status===403){$('authNotice').classList.add('show');throw new Error('没有权限')}if(!r.ok)throw new Error('HTTP '+r.status);return r.blob()}
 async function downloadAtt(id,fileName){try{const blob=await attachmentBlob(id,false);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=fileName||('attachment-'+id);document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){alert('下载失败：'+e.message)}}
 async function previewAtt(id,kind,contentType){try{const blob=await attachmentBlob(id,true);const url=URL.createObjectURL(blob);const host=$('preview');host.innerHTML='';host.style.display='block';const head=document.createElement('div');head.style.display='flex';head.style.justifyContent='space-between';head.style.alignItems='center';const title=document.createElement('strong');title.textContent='附件预览';head.appendChild(title);head.appendChild(actionButton('关闭',()=>{host.style.display='none';host.innerHTML='';URL.revokeObjectURL(url)}));host.appendChild(head);const type=(contentType||blob.type||'').toLowerCase();let el;if(kind==='IMAGE'||type.startsWith('image/')){el=document.createElement('img');el.src=url}else if(kind==='VIDEO'||type.startsWith('video/')){el=document.createElement('video');el.src=url;el.controls=true}else if(kind==='VOICE'||type.startsWith('audio/')){el=document.createElement('audio');el.src=url;el.controls=true;el.preload='metadata';el.style.width='100%'}else if(type==='application/pdf'){el=document.createElement('iframe');el.src=url}else{const p=document.createElement('p');p.textContent='该文件类型暂不支持网页预览，请使用下载功能。';host.appendChild(p);URL.revokeObjectURL(url);return}host.appendChild(el)}catch(e){alert('预览失败：'+e.message)}}
-async function retryAtt(id){try{const r=await fetch('/api/attachments/'+id+'/retry',{method:'POST',headers:headers()});if(r.status===401||r.status===403)throw new Error('API Token 无效或无权限');if(!r.ok)throw new Error('HTTP '+r.status);alert('已提交重试。稍后点击刷新详情查看结果。')}catch(e){alert('重试失败：'+e.message)}}
-$('search').onclick=()=>{page=1;load()};$('reset').onclick=()=>{['conversation','type','project','sender','keyword','from','to'].forEach(id=>$(id).value='');page=1;load()};$('prev').onclick=()=>{if(page>1){page--;load()}};$('next').onclick=()=>{if(page*size<total){page++;load()}};$('refreshBtn').onclick=()=>load();$('closeDetail').onclick=()=>{$('detail').classList.remove('open');selectedMessage=null};$('tokenBtn').onclick=()=>{const t=prompt('请输入服务端配置的 APP_API_TOKEN。Token 仅保存在当前浏览器本地。',localStorage.getItem('apiToken')||'');if(t===null)return;if(t.trim())localStorage.setItem('apiToken',t.trim());else localStorage.removeItem('apiToken');$('authNotice').classList.remove('show');loadConversations().then(load)};loadConversations().then(load);
+async function retryAtt(id){try{const r=await Auth.fetch('/api/attachments/'+id+'/retry',{method:'POST'});if(r.status===401||r.status===403)throw new Error('没有权限');if(!r.ok)throw new Error('HTTP '+r.status);alert('已提交重试。稍后点击刷新详情查看结果。')}catch(e){alert('重试失败：'+e.message)}}
+$('search').onclick=()=>{page=1;load()};$('reset').onclick=()=>{['conversation','type','project','sender','keyword','from','to'].forEach(id=>$(id).value='');page=1;load()};$('prev').onclick=()=>{if(page>1){page--;load()}};$('next').onclick=()=>{if(page*size<total){page++;load()}};$('refreshBtn').onclick=()=>load();$('closeDetail').onclick=()=>{$('detail').classList.remove('open');selectedMessage=null};$('logoutBtn').onclick=()=>Auth.logout();loadConversations().then(load);
 // Silent polling updates rows in place every 4 seconds; no table clearing or page flash.
 setInterval(()=>{if(!document.hidden)load(true)},4000);
 setInterval(()=>{if(!document.hidden)loadConversations()},20000);

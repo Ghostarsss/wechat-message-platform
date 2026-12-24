@@ -1,6 +1,7 @@
 package com.wxplatform.group;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -86,7 +87,7 @@ public class MemberAdminController {
         }
         return Db.map("id", db.insert("INSERT INTO wx_project_role (project_id, member_id, role_code, "
                         + "valid_from, valid_until, assigned_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                projectId, memberId, role, from, until, Db.ADMIN, LocalDateTime.now()));
+                projectId, memberId, role, from, until, Actor.name(), LocalDateTime.now()));
     }
 
     private static LocalDateTime time(Object value) {

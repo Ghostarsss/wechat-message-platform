@@ -1,5 +1,17 @@
 server:
   port: ${SERVER_PORT:8080}
+  # 反向代理提供 HTTPS 时，用 X-Forwarded-* 识别真实协议和来源地址。
+  forward-headers-strategy: ${FORWARD_HEADERS:none}
+  servlet:
+    session:
+      timeout: 12h
+      cookie:
+        name: WXPSESSION
+        http-only: true
+        same-site: lax
+        # 只在 HTTPS 发送登录 Cookie（浏览器把 http://localhost 视为安全地址）。
+        # 仅当必须用 http://内网IP 访问时才设为 false。
+        secure: ${APP_COOKIE_SECURE:true}
 
 spring:
   application:
@@ -75,8 +87,9 @@ app:
   # Local directory for attachment bodies (relative to the working directory
   # unless an absolute path is given).
   storage-dir: ${APP_STORAGE_DIR:./data/attachments}
-  # Optional: if set, /api/** query endpoints require header X-Api-Token.
-  # Strongly recommended when the backend is reachable beyond localhost.
+  # 首次部署时用它创建管理员账号，之后网页使用账号密码登录。
+  # 脚本也可以用请求头 X-Api-Token 调用接口，权限等同管理员；不需要时可清空。
+  # 未设置且没有账号时，除健康检查外的接口全部拒绝访问。
   api-token: ${APP_API_TOKEN:}
   # Required for cross-machine mode: collector client must send this value in
   # header X-Ingest-Key when pushing messages to /api/ingest/**.
