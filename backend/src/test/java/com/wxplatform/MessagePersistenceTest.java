@@ -45,6 +45,8 @@ class MessagePersistenceTest {
     com.wxplatform.common.Db db;
     @Autowired
     com.wxplatform.config.AppProperties properties;
+    @org.springframework.beans.factory.annotation.Autowired
+    com.wxplatform.retrieval.SearchQueue searchQueue;
 
     @BeforeEach
     void clean() {
@@ -156,7 +158,7 @@ class MessagePersistenceTest {
         // A fresh service instance (simulating restart) sees the same cursor.
         MessagePersistenceService restarted = new MessagePersistenceService(
                 messageMapper, cursorMapper, attachmentMapper, groupService, replyQueue,
-                db, properties);
+                db, properties, searchQueue);
         assertEquals(208, restarted.currentCursor("acct_test", 0));
         assertEquals(0, restarted.currentCursor("never_seen_account", 0));
     }
