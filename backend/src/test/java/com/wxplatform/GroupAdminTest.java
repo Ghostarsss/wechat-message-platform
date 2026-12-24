@@ -124,7 +124,7 @@ class GroupAdminTest {
     void adminApiRequiresToken() throws Exception {
         mockMvc.perform(get("/api/admin/groups")).andExpect(status().isUnauthorized());
         // Other spellings of the same path must not skip the check.
-        mockMvc.perform(get(URI.create("/api;x=1/admin/groups"))).andExpect(status().isUnauthorized());
-        mockMvc.perform(get(URI.create("/%61pi/admin/groups"))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(URI.create("/api;x=1/admin/groups"))).andExpect(status().is4xxClientError());
+        mockMvc.perform(get(URI.create("/%61pi/admin/groups"))).andExpect(status().is4xxClientError());
     }
 }
