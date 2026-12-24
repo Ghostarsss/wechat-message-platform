@@ -1,6 +1,6 @@
 package com.wxplatform;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.wxplatform.message.ParsedMessage;
 import com.wxplatform.message.WercMessageParser;
 import org.junit.jupiter.api.Test;

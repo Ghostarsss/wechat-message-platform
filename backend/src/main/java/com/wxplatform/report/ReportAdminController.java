@@ -1,6 +1,6 @@
 package com.wxplatform.report;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import org.springframework.http.HttpStatus;

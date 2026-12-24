@@ -1,8 +1,8 @@
 package com.wxplatform.api;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Secrets;
 import com.wxplatform.config.AppProperties;
@@ -109,9 +109,9 @@ public class IngestController {
         if (authError != null) {
             return authError;
         }
-        String accountId = body.path("account_id").asText("");
+        String accountId = body.path("account_id").asString("");
         OutboxService.Delivery send = outbox.claim(accountId,
-                "collector:" + instance(body.path("source_instance").asText(null)), true);
+                "collector:" + instance(body.path("source_instance").asString(null)), true);
         return ResponseEntity.ok(Db.map(
                 "send", send == null ? null : Db.map("id", send.id(), "lease_epoch", send.epoch(),
                         "path", send.path(), "delivery_key", send.deliveryKey(), "body", send.requestBody()),
@@ -171,11 +171,11 @@ public class IngestController {
             return ResponseEntity.badRequest()
                     .body(Map.of("code", "BAD_REQUEST", "message", "event object is required"));
         }
-        String accountId = body.path("account_id").asText(null);
+        String accountId = body.path("account_id").asString(null);
         Long position = body.hasNonNull("position") ? body.get("position").asLong() : null;
         String rawJson = objectMapper.writeValueAsString(event);
         MessagePersistenceService.SaveResult result = receiver.receive(rawJson, position, accountId,
-                instance(body.path("source_instance").asText(null)), receivedAt(body));
+                instance(body.path("source_instance").asString(null)), receivedAt(body));
         return ResponseEntity.ok(Map.of(
                 "outcome", result.outcome().name(),
                 "reason", result.reason() == null ? "" : result.reason(),
@@ -271,7 +271,7 @@ public class IngestController {
     private static Instant receivedAt(JsonNode body) {
         try {
             return body.hasNonNull("received_at")
-                    ? OffsetDateTime.parse(body.get("received_at").asText()).toInstant() : Instant.now();
+                    ? OffsetDateTime.parse(body.get("received_at").asString()).toInstant() : Instant.now();
         } catch (DateTimeException e) {
             throw new IllegalArgumentException("invalid received_at");
         }

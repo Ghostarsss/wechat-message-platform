@@ -1,6 +1,6 @@
 package com.wxplatform.ai;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
@@ -29,14 +29,14 @@ public class AiSettingsService {
     public AiSettings current() {
         JsonNode saved = db.setting(KEY);
         return new AiSettings(
-                saved.path("baseUrl").asText("https://api.hturing.icu/v1"),
-                saved.path("chatModel").asText("gpt-6-luna"),
-                saved.path("imageModel").asText("image-2"),
-                saved.path("codeModel").asText(""),
-                saved.path("botWechatId").asText(""),
+                saved.path("baseUrl").asString("https://api.hturing.icu/v1"),
+                saved.path("chatModel").asString("gpt-6-luna"),
+                saved.path("imageModel").asString("image-2"),
+                saved.path("codeModel").asString(""),
+                saved.path("botWechatId").asString(""),
                 saved.path("replyEnabled").asBoolean(true),
                 saved.path("requireApproval").asBoolean(true),
-                saved.path("encryptedKey").asText(""));
+                saved.path("encryptedKey").asString(""));
     }
 
     /** Settings for the admin page; never contains the key. */
@@ -63,7 +63,7 @@ public class AiSettingsService {
         AiSettings saved = current();
         String key = Inputs.optionalText(body, "apiKey", "AI Key", 4096);
         String encrypted = Inputs.flag(body, "clearApiKey", false) ? "" : saved.encryptedKey();
-        String baseUrl = baseUrl(body.path("baseUrl").asText(saved.baseUrl()));
+        String baseUrl = baseUrl(body.path("baseUrl").asString(saved.baseUrl()));
         // A saved key must not be sent to a different server by editing the address.
         if (key == null && !encrypted.isBlank() && !baseUrl.equals(saved.baseUrl())) {
             throw ApiException.badRequest("更换 AI 地址时，请重新填写对应的 AI Key");

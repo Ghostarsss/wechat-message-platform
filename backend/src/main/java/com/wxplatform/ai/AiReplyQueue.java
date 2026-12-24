@@ -1,6 +1,6 @@
 package com.wxplatform.ai;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Db;
 import com.wxplatform.group.GroupService;
 import com.wxplatform.message.EventKind;
@@ -56,7 +56,7 @@ public class AiReplyQueue {
         // 引用卡片（49/57）的正文是发言人这次新写的文字，被引用的内容只作资料。
         boolean text = message.messageType() == 1 || (message.messageType() == 49
                 && Integer.valueOf(57).equals(message.appSubtype())
-                && !db.parse(message.rawJson()).at("/quote/reply_text").asText("").isBlank());
+                && !db.parse(message.rawJson()).at("/quote/reply_text").asString("").isBlank());
         if (!text || message.contentText() == null) {
             return Reason.NOT_TEXT;
         }
@@ -66,7 +66,7 @@ public class AiReplyQueue {
         }
         JsonNode mentions = db.parse(message.rawJson()).path("mentions");
         if (message.senderId() == null || !VERIFIED.equals(message.senderSource())
-                || !VERIFIED.equals(mentions.path("source").asText())) {
+                || !VERIFIED.equals(mentions.path("source").asString())) {
             return Reason.WAITING_AUTHOR;
         }
         if (message.senderId().equals(current.botWechatId())) {
@@ -78,11 +78,11 @@ public class AiReplyQueue {
     /** True when the verified mentions name the bot and the bot is not the sender. */
     public static boolean mentionsBot(AiSettings settings, String senderId, JsonNode mentions) {
         if (!settings.canReply() || senderId == null || senderId.equals(settings.botWechatId())
-                || !VERIFIED.equals(mentions.path("source").asText())) {
+                || !VERIFIED.equals(mentions.path("source").asString())) {
             return false;
         }
         for (JsonNode id : mentions.path("member_ids")) {
-            if (settings.botWechatId().equals(id.asText())) {
+            if (settings.botWechatId().equals(id.asString())) {
                 return true;
             }
         }

@@ -1,6 +1,6 @@
 package com.wxplatform.group;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;

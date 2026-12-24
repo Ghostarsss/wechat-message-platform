@@ -1,6 +1,6 @@
 package com.wxplatform.outbox;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import com.wxplatform.config.WercProperties;

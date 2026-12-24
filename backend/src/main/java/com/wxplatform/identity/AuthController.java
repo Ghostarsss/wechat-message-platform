@@ -1,6 +1,6 @@
 package com.wxplatform.identity;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -61,14 +61,14 @@ public class AuthController {
         String username = Inputs.text(body, "username", "登录名", 64);
         String name = Inputs.optionalText(body, "displayName", "显示名称", 128);
         return Db.map("id", users.createFirst(username, name == null ? username : name,
-                body.path("password").asText("")));
+                body.path("password").asString("")));
     }
 
     @PostMapping("/api/auth/login")
     public Map<String, Object> login(@RequestBody JsonNode body, HttpServletRequest request,
                                      HttpServletResponse response) {
         PlatformUser user = users.login(Inputs.text(body, "username", "登录名", 64),
-                body.path("password").asText(""), request.getRemoteAddr());
+                body.path("password").asString(""), request.getRemoteAddr());
         // 登录后换用新会话，旧会话标识作废。
         if (request.getSession(false) != null) {
             request.getSession(false).invalidate();
@@ -93,7 +93,7 @@ public class AuthController {
             throw ApiException.badRequest("请使用账号登录后修改密码");
         }
         // 其他会话全部失效，当前会话换成新版本继续使用。
-        signIn(users.changePassword(user, body.path("current").asText(""), body.path("next").asText("")),
+        signIn(users.changePassword(user, body.path("current").asString(""), body.path("next").asString("")),
                 request, response);
         return Db.map("saved", true);
     }
@@ -109,12 +109,12 @@ public class AuthController {
         String username = Inputs.text(body, "username", "登录名", 64);
         String name = Inputs.optionalText(body, "displayName", "显示名称", 128);
         return Db.map("id", users.create(username, name == null ? username : name,
-                body.path("password").asText(""), Inputs.text(body, "role", "角色", 16)));
+                body.path("password").asString(""), Inputs.text(body, "role", "角色", 16)));
     }
 
     @PutMapping("/api/admin/users/{userId}/password")
     public Map<String, Object> resetPassword(@PathVariable long userId, @RequestBody JsonNode body) {
-        users.setPassword(userId, body.path("password").asText(""));
+        users.setPassword(userId, body.path("password").asString(""));
         return Db.map("saved", true);
     }
 

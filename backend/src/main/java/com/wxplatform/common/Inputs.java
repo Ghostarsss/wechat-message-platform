@@ -1,6 +1,6 @@
 package com.wxplatform.common;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -23,7 +23,7 @@ public final class Inputs {
 
     /** Required, trimmed text. */
     public static String text(JsonNode body, String field, String label, int max) {
-        String value = body.path(field).isTextual() ? body.get(field).asText().trim() : "";
+        String value = body.path(field).isString() ? body.get(field).asString().trim() : "";
         check(!value.isEmpty(), label + "不能为空");
         check(value.length() <= max, label + "不能超过 " + max + " 个字符");
         return value;
@@ -31,7 +31,7 @@ public final class Inputs {
 
     /** Optional, trimmed text; blank and missing values become null. */
     public static String optionalText(JsonNode body, String field, String label, int max) {
-        if (!body.hasNonNull(field) || body.get(field).asText().isBlank()) {
+        if (!body.hasNonNull(field) || body.get(field).asString().isBlank()) {
             return null;
         }
         return text(body, field, label, max);
@@ -76,7 +76,7 @@ public final class Inputs {
     /** Missing, null or blank means the archive is kept permanently. */
     public static Integer retentionDays(JsonNode body) {
         JsonNode value = body.path("retentionDays");
-        if (value.isMissingNode() || value.isNull() || "".equals(value.textValue())) {
+        if (value.isMissingNode() || value.isNull() || "".equals(value.stringValue())) {
             return null;
         }
         check(value.isInt() && value.intValue() >= 1 && value.intValue() <= 3650,

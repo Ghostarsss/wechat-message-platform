@@ -2,7 +2,7 @@ package com.wxplatform.collector;
 
 import com.wxplatform.config.WercProperties;
 import org.springframework.core.ParameterizedTypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -231,7 +231,7 @@ public class WercClient {
                         return Mono.error(new IllegalStateException(
                                 "WeChatBot 离线语音识别不可用或尚未安装模型"));
                     }
-                    String model = models.get(0).asText();
+                    String model = models.get(0).asString();
                     Map<String, Object> body = Map.of(
                             "account_id", properties.getAccountId(),
                             "source", Map.of("kind", "received", "position", position),
@@ -246,7 +246,7 @@ public class WercClient {
                             .onStatus(HttpStatusCode::isError, this::toError)
                             .bodyToMono(JsonNode.class)
                             .timeout(Duration.ofMinutes(11))
-                            .map(result -> result.path("text").asText(""));
+                            .map(result -> result.path("text").asString(""));
                 })
                 .timeout(Duration.ofMinutes(12));
     }

@@ -1,8 +1,8 @@
 package com.wxplatform.common;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
@@ -75,7 +75,7 @@ public class Db {
     public String json(Object value) {
         try {
             return mapper.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("cannot serialize value", e);
         }
     }
@@ -88,7 +88,7 @@ public class Db {
         try {
             JsonNode node = mapper.readTree(value.toString());
             return node == null ? mapper.createObjectNode() : node;
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return mapper.createObjectNode();
         }
     }

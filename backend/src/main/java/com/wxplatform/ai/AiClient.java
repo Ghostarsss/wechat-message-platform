@@ -1,6 +1,6 @@
 package com.wxplatform.ai;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import org.springframework.stereotype.Component;
@@ -63,10 +63,10 @@ public class AiClient {
             throw failure("AI 服务返回 HTTP " + response.statusCode());
         }
         JsonNode content = db.parse(response.body()).at("/choices/0/message/content");
-        if (!content.isTextual() || content.asText().isBlank()) {
+        if (!content.isString() || content.asString().isBlank()) {
             throw failure("AI 服务没有返回有效内容");
         }
-        return content.asText().trim();
+        return content.asString().trim();
     }
 
     private static ApiException failure(String message) {

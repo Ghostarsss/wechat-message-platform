@@ -1,6 +1,6 @@
 package com.wxplatform.ai;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
@@ -170,14 +170,14 @@ public class AiReplyWorker {
     private String quoted(Map<String, Object> message) {
         JsonNode target = db.parse(message.get("rawJson")).at("/quote/target");
         // 引用内容必须来自同一个群，其他会话的内容不能带进来。
-        if (!target.isObject() || !message.get("conversationId").equals(target.path("conversation").asText())) {
+        if (!target.isObject() || !message.get("conversationId").equals(target.path("conversation").asString())) {
             return "";
         }
         List<Map<String, Object>> found = db.rows("SELECT m.message_type, m.content_text, m.sender_id, "
                         + "m.occurred_at_utc, p.display_name FROM wx_message m LEFT JOIN wx_member p "
                         + "ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
                         + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.native_message_id = ? LIMIT 2",
-                message.get("accountId"), message.get("conversationId"), target.path("server_id").asText());
+                message.get("accountId"), message.get("conversationId"), target.path("server_id").asString());
         if (found.size() == 1) {
             Map<String, Object> source = found.get(0);
             Object author = source.get("displayName") != null ? source.get("displayName") : source.get("senderId");
@@ -186,7 +186,7 @@ public class AiReplyWorker {
                     + (source.get("contentText") == null ? "[非文字消息，没有可读的文字]"
                     : Inputs.cut((String) source.get("contentText"), 4000)) + "\n";
         }
-        String preview = target.path("text").asText(target.path("preview").asText(""));
+        String preview = target.path("text").asString(target.path("preview").asString(""));
         return "\n本次消息引用了一条存档中没有找到的消息"
                 + (preview.isBlank() ? "，内容不可用。\n" : "，仅有预览，未核对原文：\n" + Inputs.cut(preview, 1000) + "\n");
     }

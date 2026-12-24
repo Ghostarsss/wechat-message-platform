@@ -1,6 +1,6 @@
 package com.wxplatform.outbox;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.ai.AiSettings;
 import com.wxplatform.ai.AiSettingsService;
 import com.wxplatform.common.Actor;
@@ -291,7 +291,7 @@ public class OutboxService {
             finish(itemId, response);
             return;
         }
-        String code = Inputs.cut(response.at("/error/code").asText(""), 64);
+        String code = Inputs.cut(response.at("/error/code").asString(""), 64);
         if (isTemporary(httpStatus)) {
             int attempt = (int) Db.number(item, "attemptCount") + 1;
             long delay = Math.min(MAX_RETRY_SECONDS, 2L << Math.min(attempt, 10));
@@ -332,8 +332,8 @@ public class OutboxService {
     public void reportCheck(long itemId, String accountId, int httpStatus, String responseBody) {
         Map<String, Object> item = item(itemId, accountId);
         JsonNode response = db.parse(responseBody);
-        if (httpStatus >= 200 && httpStatus < 300 && response.at("/data/state").isTextual()
-                && item.get("wercSendId").equals(response.at("/data/metadata/id").asText())
+        if (httpStatus >= 200 && httpStatus < 300 && response.at("/data/state").isString()
+                && item.get("wercSendId").equals(response.at("/data/metadata/id").asString())
                 && Set.of("submitted", "sent", "unknown").contains(String.valueOf(item.get("status")))) {
             finish(itemId, response);
         }
@@ -350,9 +350,9 @@ public class OutboxService {
     }
 
     private void finish(long itemId, JsonNode response) {
-        String state = Inputs.cut(response.at("/data/state").asText(""), 64);
-        String error = Inputs.cut(response.at("/data/error_code").asText(""), 64);
-        String sendId = Inputs.cut(response.at("/data/metadata/id").asText(""), 128);
+        String state = Inputs.cut(response.at("/data/state").asString(""), 64);
+        String error = Inputs.cut(response.at("/data/error_code").asString(""), 64);
+        String sendId = Inputs.cut(response.at("/data/metadata/id").asString(""), 128);
         switch (state) {
             case "queued", "submitting" -> update(itemId, "submitted", sendId, state,
                     "桌面端已接受，正在排队提交给微信。");
@@ -390,7 +390,7 @@ public class OutboxService {
         if (httpStatus <= 0) {
             return "没有收到 WeRC 的答复";
         }
-        String message = response.at("/error/message").asText("");
+        String message = response.at("/error/message").asString("");
         return "HTTP " + httpStatus + (message.isBlank() ? "" : "：" + Inputs.cut(message, 500));
     }
 

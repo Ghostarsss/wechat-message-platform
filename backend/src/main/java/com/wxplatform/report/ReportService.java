@@ -1,6 +1,6 @@
 package com.wxplatform.report;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.ai.AiClient;
 import com.wxplatform.ai.AiSettings;
 import com.wxplatform.ai.AiSettingsService;
@@ -114,8 +114,8 @@ public class ReportService {
             submit(type, () -> {
                 generate(type, end, "报告任务");
                 Map<String, Object> last = Db.map();
-                db.setting(LAST_RUNS).fields().forEachRemaining(
-                        entry -> last.put(entry.getKey(), entry.getValue().asText()));
+                db.setting(LAST_RUNS).properties().forEach(
+                        entry -> last.put(entry.getKey(), entry.getValue().asString()));
                 last.put(type, end.toLocalDate().toString());
                 db.saveSetting(LAST_RUNS, last);
             });
@@ -127,12 +127,12 @@ public class ReportService {
         List<String> due = new ArrayList<>();
         String today = now.toLocalDate().toString();
         if (schedule.dailyEnabled() && !now.toLocalTime().isBefore(LocalTime.parse(schedule.dailyTime()))
-                && !today.equals(lastRuns.path("daily").asText())) {
+                && !today.equals(lastRuns.path("daily").asString())) {
             due.add("daily");
         }
         if (schedule.weeklyEnabled() && now.getDayOfWeek().getValue() == schedule.weeklyDay()
                 && !now.toLocalTime().isBefore(LocalTime.parse(schedule.weeklyTime()))
-                && !today.equals(lastRuns.path("weekly").asText())) {
+                && !today.equals(lastRuns.path("weekly").asString())) {
             due.add("weekly");
         }
         return due;

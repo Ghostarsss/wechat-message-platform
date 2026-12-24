@@ -1,6 +1,7 @@
 package com.wxplatform.message;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.Db;
 import com.wxplatform.message.MessagePersistenceService.SaveResult;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -37,12 +38,13 @@ public class MessageReceiver {
         ParsedMessage parsed;
         try {
             parsed = parser.parse(rawJson, position, accountId);
-        } catch (MessageFormatException e) {
+        } catch (MessageFormatException | JacksonException e) {
             if (position == null || accountId == null) {
                 throw e;
             }
             return persistence.quarantine(accountId, instance, position, conversation(rawJson),
-                    "PARSE_FAILED", e.getMessage(), rawJson);
+                    "PARSE_FAILED", e instanceof MessageFormatException ? e.getMessage()
+                            : "消息中有字段类型不正确", rawJson);
         }
         try {
             return persistence.save(parsed, instance,
@@ -58,6 +60,6 @@ public class MessageReceiver {
 
     private String conversation(String rawJson) {
         JsonNode value = db.parse(rawJson).at("/payload/route/conversation");
-        return value.isTextual() ? value.asText() : null;
+        return value.isString() ? value.asString() : null;
     }
 }

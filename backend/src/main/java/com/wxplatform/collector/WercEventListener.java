@@ -1,6 +1,6 @@
 package com.wxplatform.collector;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.ai.AiReplyQueue;
 import com.wxplatform.common.Db;
 import com.wxplatform.config.WercProperties;
@@ -108,7 +108,7 @@ public class WercEventListener {
                 + "WHERE account_id = ? AND source_instance = ? AND position = ?", account, instance, position);
         if (!running || stored == null || (AiReplyQueue.VERIFIED.equals(stored.get("senderSource"))
                 && AiReplyQueue.VERIFIED.equals(
-                        db.parse(stored.get("rawJson")).at("/mentions/source").asText()))) {
+                        db.parse(stored.get("rawJson")).at("/mentions/source").asString()))) {
             return;
         }
         JsonNode row = db.parse(client.pollMessages(position - 1, 1).block()).at("/data/0");

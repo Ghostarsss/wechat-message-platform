@@ -34,7 +34,7 @@ class MessagePersistenceTest {
     @Autowired
     JdbcTemplate jdbc;
     @Autowired
-    com.fasterxml.jackson.databind.ObjectMapper mapper;
+    tools.jackson.databind.ObjectMapper mapper;
     @Autowired
     com.wxplatform.message.WxCursorMapper cursorMapper;
     @Autowired

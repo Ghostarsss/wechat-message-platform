@@ -1,6 +1,6 @@
 package com.wxplatform.report;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Inputs;
 
@@ -15,9 +15,9 @@ public record ReportSchedule(boolean dailyEnabled, String dailyTime,
                              String timeZone, List<Long> groupIds) {
 
     public static ReportSchedule read(JsonNode node) {
-        String daily = node.path("dailyTime").asText("18:00");
-        String weekly = node.path("weeklyTime").asText("18:00");
-        String zone = node.path("timeZone").asText("Asia/Shanghai");
+        String daily = node.path("dailyTime").asString("18:00");
+        String weekly = node.path("weeklyTime").asString("18:00");
+        String zone = node.path("timeZone").asString("Asia/Shanghai");
         int day = node.path("weeklyDay").asInt(5);
         Inputs.check(day >= 1 && day <= 7, "周报日期应为星期一到星期日");
         try {

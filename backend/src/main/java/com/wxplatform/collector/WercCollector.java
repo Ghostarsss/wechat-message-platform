@@ -1,7 +1,7 @@
 package com.wxplatform.collector;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.wxplatform.config.WercProperties;
 import com.wxplatform.media.AttachmentService;
 import com.wxplatform.message.MessagePersistenceService;

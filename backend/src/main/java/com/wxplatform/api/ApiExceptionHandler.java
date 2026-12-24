@@ -2,6 +2,7 @@ package com.wxplatform.api;
 
 import com.wxplatform.common.ApiException;
 import jakarta.validation.ConstraintViolationException;
+import tools.jackson.core.JacksonException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -35,7 +36,7 @@ public class ApiExceptionHandler {
                 .body(Map.of("code", e.getCode(), "message", String.valueOf(e.getMessage())));
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class,
+    @ExceptionHandler({HttpMessageNotReadableException.class, JacksonException.class,
             MissingServletRequestParameterException.class,
             MethodArgumentTypeMismatchException.class})
     public ResponseEntity<Map<String, Object>> malformed(Exception e) {
