@@ -72,7 +72,7 @@ public class GroupAdminController {
         String account = Inputs.text(body, "accountId", "采集账号", 128);
         String conversation = Inputs.groupId(Inputs.text(body, "conversationId", "群 ID", 191));
         String name = Inputs.text(body, "displayName", "群名称", 255);
-        Integer days = retentionDays(body);
+        Integer days = Inputs.retentionDays(body);
         if (groupService.find(account, conversation) != null) {
             throw ApiException.conflict("这个群已经登记");
         }
@@ -191,16 +191,5 @@ public class GroupAdminController {
 
     private void requireProject(long projectId) {
         Inputs.check(db.exists("SELECT id FROM wx_project WHERE id = ?", projectId), "项目不存在");
-    }
-
-    /** Missing, null or blank means the archive is kept permanently. */
-    static Integer retentionDays(JsonNode body) {
-        JsonNode value = body.path("retentionDays");
-        if (value.isMissingNode() || value.isNull() || "".equals(value.textValue())) {
-            return null;
-        }
-        Inputs.check(value.isInt() && value.intValue() >= 1 && value.intValue() <= 3650,
-                "保留天数应为 1 到 3650，留空表示永久保留");
-        return value.intValue();
     }
 }

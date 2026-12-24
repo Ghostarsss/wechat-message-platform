@@ -201,7 +201,11 @@ public class IngestController {
         attachment.setLastError(null);
         attachment.setNextRetryAt(null);
         attachment.setUpdatedAt(LocalDateTime.now());
-        attachmentMapper.updateById(attachment);
+        if (attachmentMapper.updateById(attachment) == 0) {
+            attachmentService.discard(stored);
+            return ResponseEntity.ok(Map.of("stored", false, "duplicate", false,
+                    "attachmentId", attachment.getId()));
+        }
         log.info("attachment received via collector id={} kind={} position={} bytes={}",
                 attachment.getId(), mediaKind, position, stored.sizeBytes());
         return ResponseEntity.ok(Map.of("stored", true, "duplicate", false,

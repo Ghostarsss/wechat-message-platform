@@ -240,3 +240,16 @@ CREATE TABLE IF NOT EXISTS wx_report (
     CONSTRAINT fk_report_group FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'AI generated daily and weekly reports';
+
+-- Attachment files whose rows were deleted; removed from disk by a worker.
+CREATE TABLE IF NOT EXISTS wx_file_deletion (
+    id              BIGINT        NOT NULL AUTO_INCREMENT,
+    storage_path    VARCHAR(1024) NOT NULL,
+    attempt_count   INT           NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME      NOT NULL,
+    last_error      VARCHAR(512)  NULL,
+    created_at      DATETIME      NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_next_attempt (next_attempt_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'attachment files waiting to be deleted';

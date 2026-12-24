@@ -160,7 +160,10 @@ public class AttachmentService {
             attachment.setLastError(null);
             attachment.setNextRetryAt(null);
             attachment.setUpdatedAt(LocalDateTime.now());
-            attachmentMapper.updateById(attachment);
+            if (attachmentMapper.updateById(attachment) == 0) {
+                discard(stored);
+                return false;
+            }
             log.info("attachment stored id={} kind={} position={} bytes={}",
                     attachment.getId(), attachment.getMediaKind(),
                     attachment.getPosition(), stored.sizeBytes());
@@ -262,6 +265,15 @@ public class AttachmentService {
             }
         } catch (IOException | java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException("store attachment failed: " + e.getMessage(), e);
+        }
+    }
+
+    /** The message was deleted while its body was being stored. */
+    public void discard(StoredFile stored) {
+        try {
+            Files.deleteIfExists(resolveStoredPath(stored.relativePath()));
+        } catch (IOException e) {
+            log.warn("cannot delete orphaned attachment file {}: {}", stored.relativePath(), e.toString());
         }
     }
 

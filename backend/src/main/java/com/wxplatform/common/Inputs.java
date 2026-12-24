@@ -73,6 +73,17 @@ public final class Inputs {
         }
     }
 
+    /** Missing, null or blank means the archive is kept permanently. */
+    public static Integer retentionDays(JsonNode body) {
+        JsonNode value = body.path("retentionDays");
+        if (value.isMissingNode() || value.isNull() || "".equals(value.textValue())) {
+            return null;
+        }
+        check(value.isInt() && value.intValue() >= 1 && value.intValue() <= 3650,
+                "保留天数应为 1 到 3650，留空表示永久保留");
+        return value.intValue();
+    }
+
     public static String groupId(String value) {
         check(value.matches("[A-Za-z0-9_.-]+@chatroom"), "需要准确的微信群 ID（以 @chatroom 结尾）");
         return value;

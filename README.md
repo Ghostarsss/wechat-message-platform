@@ -24,6 +24,7 @@
 - 管理后台：群与项目、成员身份、消息归类和操作记录。
 - 审核发送：消息经管理员批准后由 WeRC 发出，默认关闭。
 - AI 助手：有人 @ 机器人时根据群聊内容生成回复，默认需要审核。
+- 归档清理：按群设置保留天数，或预览后清理现有归档。默认永久保留。
 - 日报周报：定时或手动总结各群消息，只在后台查看。
 - 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
   Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
@@ -169,6 +170,7 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 | `GET/PUT /api/admin/messages/{id}/projects` | 查看、修改消息所属项目 |
 | `/api/admin/ai`、`POST /api/admin/ai/test` | AI 设置、回复任务和连接测试 |
 | `/api/admin/reports`、`POST /api/admin/reports/run` | 报告设置、列表和立即生成 |
+| `PUT /api/admin/groups/{id}/retention`、`GET /api/admin/groups/{id}/purge-plan`、`POST /api/admin/groups/{id}/purge` | 保留期、清理预览和清理 |
 | `/api/admin/outbox` | 待发送消息：新建、审核、重试 |
 | `GET /api/admin/audit` | 最近的操作记录 |
 | `GET /api/ingest/outbox/next`、`POST /api/ingest/outbox/{id}/result` | 采集端领取待发送消息并回报结果 |
@@ -188,6 +190,7 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 - `wx_group`、`wx_project`、`wx_group_project`、`wx_member`、`wx_project_role`、
   `wx_message_project`：群、项目、成员身份与消息归类。
 - `wx_ai_reply_job`：待生成的 AI 回复任务。
+- `wx_file_deletion`：等待从磁盘删除的附件文件。
 - `wx_report`：日报和周报。
 - `wx_outbox`：待发送消息及审核、发送结果。
 - `wx_setting`、`wx_audit_event`：后台设置与操作记录。

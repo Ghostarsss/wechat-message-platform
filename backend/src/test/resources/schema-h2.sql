@@ -151,3 +151,11 @@ CREATE TABLE IF NOT EXISTS wx_report (
     UNIQUE (report_type, group_id, period_end),
     FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS wx_file_deletion (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    storage_path VARCHAR(1024) NOT NULL,
+    attempt_count INT NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NOT NULL,
+    last_error VARCHAR(512),
+    created_at DATETIME NOT NULL
+);
