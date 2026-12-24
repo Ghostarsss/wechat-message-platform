@@ -1,5 +1,6 @@
 package com.wxplatform.message;
 
+import com.wxplatform.ai.AiReplyQueue;
 import com.wxplatform.group.GroupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,7 @@ import java.time.LocalDateTime;
  *       back, the message is redelivered after reconnect and stored then.</li>
  *   <li>Message already stored (redelivery) -&gt; no duplicate row (unique key
  *       account_id+position), cursor still advances past it.</li>
+ *   <li>Redelivery with a confirmed sender -&gt; completes the stored row.</li>
  *   <li>DB write fails -&gt; exception propagates, cursor does not move, the
  *       SSE client reconnects from the persisted cursor.</li>
  * </ul>
@@ -31,15 +33,18 @@ public class MessagePersistenceService {
     private final WxCursorMapper cursorMapper;
     private final WxAttachmentMapper attachmentMapper;
     private final GroupService groupService;
+    private final AiReplyQueue replyQueue;
 
     public MessagePersistenceService(WxMessageMapper messageMapper,
                                      WxCursorMapper cursorMapper,
                                      WxAttachmentMapper attachmentMapper,
-                                     GroupService groupService) {
+                                     GroupService groupService,
+                                     AiReplyQueue replyQueue) {
         this.messageMapper = messageMapper;
         this.cursorMapper = cursorMapper;
         this.attachmentMapper = attachmentMapper;
         this.groupService = groupService;
+        this.replyQueue = replyQueue;
     }
 
     /** messageId is null when the group is paused or the message was purged. */
@@ -105,7 +110,12 @@ public class MessagePersistenceService {
                 attachmentMapper.insert(attachment);
                 attachmentId = attachment.getId();
             }
+        } else if (parsed.senderId() != null
+                && AiReplyQueue.VERIFIED.equals(parsed.senderSource())) {
+            messageMapper.updateAuthor(existingId, parsed.senderId(),
+                    parsed.senderSource(), parsed.rawJson());
         }
+        replyQueue.enqueue(parsed, messageId);
 
         advanceCursor(parsed.accountId(), parsed.position());
 

@@ -78,6 +78,21 @@ public class WercClient {
                 });
     }
 
+    /** Product events, e.g. receive.author_updated. Needs events:read. */
+    public Flux<ServerSentEvent<String>> streamEvents(long after) {
+        return webClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/v1/events/stream")
+                        .queryParam("account_id", properties.getAccountId())
+                        .queryParam("after", after)
+                        .build())
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                });
+    }
+
     public Mono<String> pollMessages(long after, int limit) {
         return webClient.get()
                 .uri(uriBuilder -> uriBuilder

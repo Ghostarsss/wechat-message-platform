@@ -13,6 +13,8 @@
   （media:write 用于触发 WeRC 下载并缓存附件本体，不发送任何消息）。
   发送已批准的消息需要 `messages:send`、`operations:create`、`messages:execute`，只调用
   `POST /api/v1/messages/send-text`，并携带固定的 `Idempotency-Key`。
+- `GET /api/v1/events/stream`（`events:read`）：收到 `receive.author_updated` 后，按
+  `payload.position` 重新读取该行，补全发送人和 `mentions`。
 
 ## 原生消息流（主通道）
 

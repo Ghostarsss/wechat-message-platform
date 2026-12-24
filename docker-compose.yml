@@ -45,13 +45,17 @@ services:
       APP_API_TOKEN: ${APP_API_TOKEN:-}
       APP_INGEST_KEY: ${APP_INGEST_KEY:-}
       APP_STORAGE_DIR: /app/data/attachments
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      APP_SECRET_FILE: /app/data/secret/ai-config.key
     ports:
       - "8080:8080"
     volumes:
       - attachments:/app/data/attachments
+      - app-secret:/app/data/secret
       - backend-logs:/app/logs
 
 volumes:
   mysql-data:
   attachments:
+  app-secret:
   backend-logs:

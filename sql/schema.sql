@@ -206,3 +206,21 @@ CREATE TABLE IF NOT EXISTS wx_outbox (
     CONSTRAINT fk_outbox_project FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE SET NULL
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'messages waiting for review and delivery';
+
+-- One AI reply job per message that mentions the bot.
+CREATE TABLE IF NOT EXISTS wx_ai_reply_job (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    message_id    BIGINT       NOT NULL,
+    status        VARCHAR(32)  NOT NULL COMMENT 'queued / processing / completed / failed',
+    attempt_count INT          NOT NULL DEFAULT 0,
+    available_at  DATETIME     NOT NULL,
+    lease_until   DATETIME     NULL COMMENT 'a processing job is taken over after this time',
+    last_error    VARCHAR(512) NULL,
+    created_at    DATETIME     NOT NULL,
+    updated_at    DATETIME     NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_message (message_id),
+    KEY idx_status_available (status, available_at),
+    CONSTRAINT fk_reply_job_message FOREIGN KEY (message_id) REFERENCES wx_message (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'AI replies to generate';

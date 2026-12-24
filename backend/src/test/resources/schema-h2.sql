@@ -126,3 +126,15 @@ CREATE TABLE IF NOT EXISTS wx_outbox (
     FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE,
     FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE SET NULL
 );
+CREATE TABLE IF NOT EXISTS wx_ai_reply_job (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    message_id BIGINT NOT NULL UNIQUE,
+    status VARCHAR(32) NOT NULL,
+    attempt_count INT NOT NULL DEFAULT 0,
+    available_at DATETIME NOT NULL,
+    lease_until DATETIME,
+    last_error VARCHAR(512),
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    FOREIGN KEY (message_id) REFERENCES wx_message (id) ON DELETE CASCADE
+);

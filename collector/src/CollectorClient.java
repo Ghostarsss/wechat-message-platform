@@ -33,6 +33,10 @@ import java.util.UUID;
  * approved messages, posts them to WeRC, and reports WeRC's answer. Each item
  * carries a fixed Idempotency-Key, so repeating it never sends twice.
  *
+ * WeRC may confirm the sender and mentions of a message after delivering it. A
+ * further thread follows receive.author_updated and pushes such rows again, so
+ * the backend can complete them (needs events:read).
+ *
  * Config: collector.properties next to the working directory, or pass a path
  * as args[0]. See config/collector.properties.example.
  */
@@ -43,6 +47,8 @@ public class CollectorClient {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
     private volatile boolean running = true;
+    /** Last message position the backend has stored. */
+    private volatile long confirmedPosition;
 
     public static void main(String[] args) throws Exception {
         CollectorClient client = new CollectorClient();
@@ -78,6 +84,13 @@ public class CollectorClient {
                     + "ingest key would travel in clear text.");
         }
 
+        long initialPosition = Long.parseLong(cfg("collector.initial-position", "0"));
+        confirmedPosition = readPosition(positionFile, initialPosition);
+        Path eventFile = Path.of(cfg("collector.event-position-file", "collector-event-position.txt"));
+        Thread events = new Thread(() -> eventLoop(wercBase, accountId, token, serverBase,
+                ingestKey, initialPosition, eventFile), "werc-events");
+        events.setDaemon(true);
+        events.start();
         if (Boolean.parseBoolean(cfg("collector.send-enabled", "false"))) {
             Thread sender = new Thread(() -> sendLoop(wercBase, accountId, token,
                     serverBase, ingestKey), "outbox-sender");
@@ -85,8 +98,7 @@ public class CollectorClient {
             sender.start();
         }
 
-        long position = readPosition(positionFile,
-                Long.parseLong(cfg("collector.initial-position", "0")));
+        long position = confirmedPosition;
         long backoffSeconds = 2;
         System.out.println("collector started, account=" + accountId
                 + " resume after position=" + position);
@@ -105,6 +117,130 @@ public class CollectorClient {
             backoffSeconds = Math.min(60, backoffSeconds * 2);
             position = readPosition(positionFile, position);
         }
+    }
+
+    private void eventLoop(String wercBase, String accountId, String token, String serverBase,
+                           String ingestKey, long initialPosition, Path eventFile) {
+        long delay = 2;
+        while (running) {
+            long started = System.currentTimeMillis();
+            try {
+                followEvents(wercBase, accountId, token, serverBase, ingestKey,
+                        initialPosition, eventFile);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                System.err.println("event stream error (events:read is required): " + e.getMessage());
+            }
+            delay = System.currentTimeMillis() - started > 60_000 ? 2 : Math.min(300, delay * 2);
+            try {
+                Thread.sleep(delay * 1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private void followEvents(String wercBase, String accountId, String token, String serverBase,
+                              String ingestKey, long initialPosition, Path eventFile) throws Exception {
+        String account = "account_id=" + URLEncoder.encode(accountId, StandardCharsets.UTF_8);
+        HttpResponse<InputStream> response = http.send(
+                HttpRequest.newBuilder(URI.create(wercBase + "/api/v1/events/stream?" + account
+                                + "&after=" + readPosition(eventFile, 0)))
+                        .header("Authorization", "Bearer " + token)
+                        .header("Accept", "text/event-stream")
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            if (response.statusCode() != 200) {
+                throw new IOException("HTTP " + response.statusCode());
+            }
+            String type = null;
+            String id = null;
+            String data = "";
+            String line;
+            while (running && (line = reader.readLine()) != null) {
+                if (line.startsWith("event:")) {
+                    type = line.substring(6).trim();
+                } else if (line.startsWith("id:")) {
+                    id = line.substring(3).trim();
+                } else if (line.startsWith("data:")) {
+                    data += line.substring(5).trim();
+                } else if (line.isEmpty()) {
+                    if (id != null) {
+                        long position = extractPosition(data);
+                        if ("receive.author_updated".equals(type) && position > initialPosition) {
+                            pushAgain(wercBase, account, token, serverBase, ingestKey, accountId, position);
+                        }
+                        writePosition(eventFile, Long.parseLong(id));
+                    }
+                    type = null;
+                    id = null;
+                    data = "";
+                }
+            }
+        }
+    }
+
+    /** Read one row again and push it; the backend completes the stored message. */
+    private void pushAgain(String wercBase, String account, String token, String serverBase,
+                           String ingestKey, String accountId, long position) throws Exception {
+        // Pushing a row ahead of the message stream would move the backend
+        // cursor past rows that are still missing.
+        while (running && position > confirmedPosition) {
+            Thread.sleep(1000);
+        }
+        HttpResponse<String> page = http.send(
+                HttpRequest.newBuilder(URI.create(wercBase + "/api/v1/messages/native?" + account
+                                + "&after=" + (position - 1) + "&limit=1"))
+                        .header("Authorization", "Bearer " + token)
+                        .timeout(Duration.ofSeconds(30))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (page.statusCode() != 200) {
+            throw new IOException("message read HTTP " + page.statusCode());
+        }
+        String row = firstRow(page.body());
+        if (row == null) {
+            return;
+        }
+        try {
+            pushWithRetry(serverBase, ingestKey, accountId, position, row);
+        } catch (IOException e) {
+            // The row at this position is gone and another one was returned.
+            System.err.println("author update skipped position=" + position + ": " + e.getMessage());
+        }
+    }
+
+    /** First object of the "data" array, cut out verbatim. */
+    static String firstRow(String page) {
+        int data = page.indexOf("\"data\"");
+        int start = data < 0 ? -1 : page.indexOf('{', data);
+        if (start < 0) {
+            return null;
+        }
+        int depth = 0;
+        boolean quoted = false;
+        for (int i = start; i < page.length(); i++) {
+            char c = page.charAt(i);
+            if (quoted) {
+                if (c == '\\') {
+                    i++;
+                } else if (c == '"') {
+                    quoted = false;
+                }
+            } else if (c == '"') {
+                quoted = true;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}' && --depth == 0) {
+                return page.substring(start, i + 1);
+            }
+        }
+        return null;
     }
 
     private void sendLoop(String wercBase, String accountId, String token,
@@ -223,6 +359,7 @@ public class CollectorClient {
                                 eventPosition, data.toString());
                         position = Math.max(position, eventPosition);
                         writePosition(positionFile, position);
+                        confirmedPosition = position;
                         if (downloadMedia && stored) {
                             maybeUploadAttachment(wercBase, accountId, token,
                                     serverBase, ingestKey, eventPosition, data.toString());

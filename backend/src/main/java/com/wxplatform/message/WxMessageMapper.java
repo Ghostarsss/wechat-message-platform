@@ -22,6 +22,14 @@ public interface WxMessageMapper extends BaseMapper<WxMessage> {
                               @Param("position") long position,
                               @Param("text") String text);
 
+    /** WeRC confirmed the sender and mentions after the first delivery. */
+    @Update("UPDATE wx_message SET sender_id = #{senderId}, sender_source = #{senderSource}, "
+            + "raw_json = #{rawJson} WHERE id = #{id}")
+    int updateAuthor(@Param("id") long id,
+                     @Param("senderId") String senderId,
+                     @Param("senderSource") String senderSource,
+                     @Param("rawJson") String rawJson);
+
     @Select("SELECT conversation_id AS conversationId, COUNT(*) AS messageCount, "
             + "MAX(message_time) AS lastMessageTime FROM wx_message "
             + "WHERE conversation_id IS NOT NULL GROUP BY conversation_id "

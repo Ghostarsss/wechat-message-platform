@@ -37,6 +37,8 @@ class MessagePersistenceTest {
     com.wxplatform.message.WxCursorMapper cursorMapper;
     @Autowired
     com.wxplatform.group.GroupService groupService;
+    @Autowired
+    com.wxplatform.ai.AiReplyQueue replyQueue;
 
     @BeforeEach
     void clean() {
@@ -104,7 +106,7 @@ class MessagePersistenceTest {
         persistence.save(parser.parse(TestMessages.text(208, "b"), null, null));
         // A fresh service instance (simulating restart) sees the same cursor.
         MessagePersistenceService restarted = new MessagePersistenceService(
-                messageMapper, cursorMapper, attachmentMapper, groupService);
+                messageMapper, cursorMapper, attachmentMapper, groupService, replyQueue);
         assertEquals(208, restarted.currentCursor("acct_test", 0));
         assertEquals(0, restarted.currentCursor("never_seen_account", 0));
     }

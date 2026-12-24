@@ -80,6 +80,19 @@ public class OutboxService {
                 groupId, projectId, body, UUID.randomUUID().toString(), now, Db.ADMIN, now);
     }
 
+    /** Add a generated message. Approved ones are sent without review. */
+    @Transactional
+    public void createGenerated(long groupId, String body, String deliveryKey, String actor,
+                                boolean approved) {
+        checkBody(body);
+        LocalDateTime now = LocalDateTime.now();
+        db.insert("INSERT INTO wx_outbox (group_id, body, status, delivery_key, attempt_count, "
+                        + "next_attempt_at, created_by, created_at, reviewed_by, reviewed_at, review_note) "
+                        + "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                groupId, body, approved ? "approved" : "pending_review", deliveryKey, now, actor, now,
+                approved ? actor : null, approved ? now : null, approved ? "按 AI 设置自动批准" : null);
+    }
+
     @Transactional
     public void review(long itemId, boolean approve, String note) {
         int changed = db.update("UPDATE wx_outbox SET status = ?, reviewed_by = ?, reviewed_at = ?, "

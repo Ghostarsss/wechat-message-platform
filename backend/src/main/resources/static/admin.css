@@ -21,7 +21,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .panel h2{font-size:15px;margin:0 0 4px}
 .panel h3{font-size:14px;margin:0}
 .hint{color:var(--muted);font-size:13px;margin:0 0 12px}
-.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 .form .wide{grid-column:1/-1}
 .field{display:block;font-size:13px;color:#475467}
 .field input,.field select,.field textarea{display:block;width:100%;margin-top:4px;border:1px solid #d5dbe6;border-radius:8px;background:#fff;padding:7px 10px;color:var(--ink)}

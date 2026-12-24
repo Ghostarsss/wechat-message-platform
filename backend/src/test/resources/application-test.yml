@@ -28,6 +28,7 @@ app:
   storage-dir: target/test-attachments
   api-token: test-api-token
   ingest-key: test-ingest-key
+  secret-key: dW5pdC10ZXN0LW9ubHkta2V5LTAxMjM0NTY3ODlhYmM=
 
 logging:
   file:

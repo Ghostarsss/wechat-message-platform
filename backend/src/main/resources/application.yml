@@ -78,6 +78,11 @@ app:
   # header X-Ingest-Key when pushing messages to /api/ingest/**.
   # If empty, the ingest endpoints are disabled.
   ingest-key: ${APP_INGEST_KEY:}
+  # Encrypts the AI key saved in the admin page: base64 of 32 random bytes, or
+  # leave empty to create the key file below on first use. Keep a backup; a
+  # lost key means the AI key has to be entered again.
+  secret-key: ${APP_SECRET_KEY:}
+  secret-file: ${APP_SECRET_FILE:./data/secret/ai-config.key}
 
 logging:
   level:
