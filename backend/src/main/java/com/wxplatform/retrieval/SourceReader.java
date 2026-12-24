@@ -38,6 +38,7 @@ public class SourceReader {
             case "BLOCK" -> block(id, groupId);
             case "CLAIM" -> claim(id, groupId);
             case "LINE" -> groupId == null ? line(id) : null;
+            case "MAIL" -> groupId == null ? mail(id) : null;
             default -> null;
         };
     }
@@ -115,6 +116,13 @@ public class SourceReader {
                 + (row.get("speaker") == null ? "未知发言人" : row.get("speaker")) + (row.get("startMs") == null ? ""
                 : String.format(" · %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)),
                 (String) row.get("body"), time(row.get("heldAt")));
+    }
+
+    /** 邮件只供后台查看，不用于群回复。 */
+    private Evidence mail(long id) {
+        Map<String, Object> row = db.one("SELECT sender, subject, sent_at, body FROM mail_message WHERE id = ?", id);
+        return row == null ? null : new Evidence("MAIL", id, "邮件“" + (row.get("subject") == null ? "无主题" : row.get("subject"))
+                + "” · " + row.get("sender"), (String) row.get("body"), time(row.get("sentAt")));
     }
 
     /** 前后相邻的内容，供查看上下文。只返回同一会话或同一版本。 */

@@ -20,7 +20,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * Encrypts the AI key stored in MySQL (AES-256-GCM). The master key comes from
+ * Encrypts the AI key and mail passwords stored in MySQL (AES-256-GCM). The master key comes from
  * APP_SECRET_KEY (base64, 32 bytes) or from a file that is created on first
  * use, so a database copy alone does not reveal the AI key.
  */
@@ -63,7 +63,7 @@ public class SecretVault {
                     StandardCharsets.UTF_8);
         } catch (GeneralSecurityException | IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
             throw new ApiException(500, "SECRET_UNREADABLE",
-                    "无法读取已保存的 AI Key，加密密钥可能已更换，请重新填写 AI Key");
+                    "无法读取已保存的密钥，加密密钥可能已更换，请重新填写");
         }
     }
 
@@ -92,7 +92,7 @@ public class SecretVault {
             if (Files.notExists(file)) {
                 if (!create) {
                     throw new ApiException(500, "SECRET_KEY_MISSING",
-                            "找不到加密密钥文件，请恢复原文件或重新填写 AI Key");
+                            "找不到加密密钥文件，请恢复原文件或重新填写密钥");
                 }
                 byte[] fresh = new byte[KEY_BYTES];
                 random.nextBytes(fresh);

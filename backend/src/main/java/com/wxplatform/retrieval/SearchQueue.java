@@ -29,6 +29,10 @@ public class SearchQueue {
         add("LINE", id);
     }
 
+    public void mail(long id) {
+        add("MAIL", id);
+    }
+
     private void add(String type, long id) {
         db.update("INSERT INTO search_change (object_type, object_id) VALUES (?, ?)", type, id);
     }

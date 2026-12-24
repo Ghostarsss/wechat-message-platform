@@ -5,7 +5,7 @@
   const versions = {DRAFT: ['草稿', 'warn'], PUBLISHED: ['已发布', 'ok'], SUPERSEDED: ['已替代', ''],
     WITHDRAWN: ['已撤回', ''], RECEIVED: ['群里收到', '']};
   const parsing = {PENDING: ['等待解析', 'warn'], NEEDS_OCR: ['没有文字', 'bad'], FAILED: ['解析失败', 'bad']};
-  const kinds = {MESSAGE: '群聊原话', BLOCK: '资料', CLAIM: '项目结论', LINE: '会议发言'};
+  const kinds = {MESSAGE: '群聊原话', BLOCK: '资料', CLAIM: '项目结论', LINE: '会议发言', MAIL: '邮件'};
   const accept = '.xlsx,.xls,.csv,.docx,.pptx,.pdf,.md,.txt';
 
   async function upload(file, info, documentId) {
