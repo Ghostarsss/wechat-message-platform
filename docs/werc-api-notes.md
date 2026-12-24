@@ -86,7 +86,7 @@ GET /api/v1/messages/native?account_id={account_id}&after={position}&limit=100
 | --- | --- | --- |
 | 1 | 文字 | 正文入 `content_text` |
 | 3 | 图片 | 附件 IMAGE，POST+GET 下载 PNG |
-| 34 | 语音 | 只存原始记录，状态 `UNSUPPORTED_PENDING`，不下载不转写 |
+| 34 | 语音 | 附件 VOICE，GET 下载 WAV 后离线转写；WeRC 尚未缓存时返回 404，本项目短间隔重试 |
 | 37/42/48/50 | 好友请求/名片/位置/通话 | 存原始记录 |
 | 43 | 视频 | 附件 VIDEO，POST+GET 下载 MP4（≤16MiB） |
 | 47 | 表情 | 存原始记录（第一阶段不下载表情本体） |

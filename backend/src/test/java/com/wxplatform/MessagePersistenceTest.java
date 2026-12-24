@@ -84,7 +84,7 @@ class MessagePersistenceTest {
     void voiceAndAttachmentMetadataAreStored() {
         MessagePersistenceService.SaveResult voice =
                 persistence.save(parser.parse(TestMessages.voice(205), null, null));
-        assertEquals("UNSUPPORTED_PENDING",
+        assertEquals("STORED",
                 messageMapper.selectById(voice.messageId()).getProcessingStatus());
 
         MessagePersistenceService.SaveResult file = persistence.save(

@@ -30,8 +30,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -46,12 +47,14 @@ public class AttachmentService {
 
     private static final Logger log = LoggerFactory.getLogger(AttachmentService.class);
 
+    private static final int FAST_VOICE_RETRIES = 5;
+
     private final WercClient wercClient;
     private final WercProperties wercProperties;
     private final AppProperties appProperties;
     private final WxAttachmentMapper attachmentMapper;
     private final VoiceTranscriptionService voiceTranscriptionService;
-    private final ExecutorService downloadExecutor;
+    private final ScheduledExecutorService downloadExecutor;
     private final AtomicBoolean retryScanRunning = new AtomicBoolean(false);
 
     public AttachmentService(WercClient wercClient,
@@ -66,7 +69,7 @@ public class AttachmentService {
         this.voiceTranscriptionService = voiceTranscriptionService;
         // WeRC allows one media download at a time per profile (HTTP 429
         // otherwise), so downloads are serialized on a single thread.
-        this.downloadExecutor = Executors.newSingleThreadExecutor(r -> {
+        this.downloadExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "attachment-download");
             t.setDaemon(true);
             return t;
@@ -82,13 +85,15 @@ public class AttachmentService {
         if (attachmentId == null || !directDownloadAvailable()) {
             return;
         }
-        downloadExecutor.submit(() -> {
-            try {
-                downloadOne(attachmentId);
-            } catch (RuntimeException e) {
-                log.warn("attachment {} download attempt failed: {}", attachmentId, e.getMessage());
-            }
-        });
+        downloadExecutor.submit(() -> downloadQuietly(attachmentId));
+    }
+
+    private void downloadQuietly(Long attachmentId) {
+        try {
+            downloadOne(attachmentId);
+        } catch (RuntimeException e) {
+            log.warn("attachment {} download attempt failed: {}", attachmentId, e.getMessage());
+        }
     }
 
     private boolean directDownloadAvailable() {
@@ -107,14 +112,7 @@ public class AttachmentService {
             List<WxAttachment> due = attachmentMapper.selectDueForRetry(
                     LocalDateTime.now(), wercProperties.getMedia().getMaxRetries(), 20);
             for (WxAttachment attachment : due) {
-                downloadExecutor.submit(() -> {
-                    try {
-                        downloadOne(attachment.getId());
-                    } catch (RuntimeException e) {
-                        log.warn("attachment {} retry failed: {}",
-                                attachment.getId(), e.getMessage());
-                    }
-                });
+                downloadExecutor.submit(() -> downloadQuietly(attachment.getId()));
             }
         } finally {
             retryScanRunning.set(false);
@@ -194,6 +192,13 @@ public class AttachmentService {
         log.warn("attachment download failed id={} kind={} position={} retry={} status={}: {}",
                 attachment.getId(), attachment.getMediaKind(), attachment.getPosition(),
                 retries, attachment.getStatus(), message);
+        // A new voice becomes readable a few seconds after its message; do not
+        // wait for the periodic scan during the first attempts.
+        if (!nonRetryable && "VOICE".equals(attachment.getMediaKind())
+                && retries <= FAST_VOICE_RETRIES && directDownloadAvailable()) {
+            downloadExecutor.schedule(() -> downloadQuietly(attachment.getId()),
+                    3L * retries, TimeUnit.SECONDS);
+        }
     }
 
     public record StoredFile(String originalName, String extension, long sizeBytes,

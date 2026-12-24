@@ -185,7 +185,9 @@ public class WercClient {
                             response.headers().contentType().orElse(null),
                             response.headers().contentLength().orElse(-1L));
                     if (response.statusCode().isError()) {
-                        return toError(response).flatMap(Mono::error);
+                        // WeRC caches received voices in the background a few
+                        // seconds after the message, so 404 means "not yet".
+                        return toError(response, true).flatMap(Mono::error);
                     }
                     MediaDownload download = new MediaDownload(
                             response.headers().asHttpHeaders(),
@@ -251,6 +253,10 @@ public class WercClient {
     }
 
     private Mono<? extends Throwable> toError(ClientResponse response) {
+        return toError(response, false);
+    }
+
+    private Mono<? extends Throwable> toError(ClientResponse response, boolean notFoundRetryable) {
         int status = response.statusCode().value();
         return response.bodyToMono(String.class)
                 .defaultIfEmpty("")
@@ -260,7 +266,7 @@ public class WercClient {
                     // WeRC docs; 401/403 will not heal by fast retrying either,
                     // but the collector still retries slowly in case the user
                     // re-authorizes. 429 = another media download in progress.
-                    boolean retryable = status != 422 && status != 404;
+                    boolean retryable = status != 422 && (status != 404 || notFoundRetryable);
                     return new WercApiException(status,
                             "WeRC HTTP " + status + ": " + snippet, retryable);
                 });
