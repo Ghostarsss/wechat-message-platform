@@ -16,6 +16,8 @@ public class WxMessage {
     /** WeRC native message position (SSE event id). */
     private Long position;
     private String nativeMessageId;
+    /** 统一为无符号十进制的原生编号，用于识别历史导入的同一条消息。 */
+    private String nativeKey;
     private String conversationId;
     private String senderId;
     private String senderSource;
@@ -41,6 +43,8 @@ public class WxMessage {
                 .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
+    public String getNativeKey() { return nativeKey; }
+    public void setNativeKey(String nativeKey) { this.nativeKey = nativeKey; }
     public String getSourceInstance() { return sourceInstance; }
     public void setSourceInstance(String sourceInstance) { this.sourceInstance = sourceInstance; }
     public String getEventKind() { return eventKind; }

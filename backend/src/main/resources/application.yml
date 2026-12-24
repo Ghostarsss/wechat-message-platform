@@ -50,8 +50,6 @@ mybatis-plus:
 # WeRC connection (direct mode: this backend runs on the same Windows machine
 # as WeRC, or at least can reach the WeRC loopback API).
 # Get base-url / account-id / token from the WeRC desktop app:
-  # 发言与收到相差不超过这么多秒才算实时。补收的旧消息只存档，不触发回复。
-  live-window-seconds: ${APP_LIVE_WINDOW_SECONDS:180}
 #   Bot 接入 -> 启动并授权 Bot -> copy the generated connection config.
 # NEVER commit a real token. Prefer environment variables.
 # ---------------------------------------------------------------------------

@@ -154,6 +154,13 @@ public class ArchiveService {
         return ids.length;
     }
 
+    /** 删除指定的消息及其附件，在调用方的事务中执行。 */
+    public void deleteMessages(List<Long> ids) {
+        if (!ids.isEmpty()) {
+            delete("id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")", ids.toArray());
+        }
+    }
+
     /** Queue the files, then delete attachments and messages; other rows cascade. */
     private void delete(String condition, Object... params) {
         String selected = "(SELECT id FROM wx_message WHERE " + condition + ")";

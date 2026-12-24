@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -143,6 +144,7 @@ public class MessagePersistenceService {
         entity.setSourceInstance(instance);
         entity.setPosition(parsed.position());
         entity.setNativeMessageId(parsed.nativeMessageId());
+        entity.setNativeKey(NativeId.key(parsed.nativeMessageId()));
         entity.setConversationId(parsed.conversationId());
         entity.setSenderId(parsed.senderId());
         entity.setSenderSource(parsed.senderSource());
@@ -156,7 +158,18 @@ public class MessagePersistenceService {
         entity.setEventKind(kind.name());
         entity.setProcessingStatus(parsed.processingStatus());
         entity.setCreatedAt(LocalDateTime.now());
-        messageMapper.insert(entity);
+        // 已由历史导入保存过的同一条消息，补上实时来源，不再新增一行。
+        Map<String, Object> imported = entity.getNativeKey() == null ? null
+                : db.one("SELECT id FROM wx_message WHERE account_id = ? AND conversation_id = ? AND native_key = ? "
+                        + "AND event_kind = 'HISTORY' AND position IS NULL AND message_type = ? ORDER BY id LIMIT 1 "
+                        + "FOR UPDATE",
+                parsed.accountId(), parsed.conversationId(), entity.getNativeKey(), parsed.messageType());
+        if (imported == null) {
+            messageMapper.insert(entity);
+        } else {
+            entity.setId(Db.number(imported, "id"));
+            messageMapper.updateById(entity);
+        }
 
         Long attachmentId = null;
         if (parsed.attachment() != null) {
