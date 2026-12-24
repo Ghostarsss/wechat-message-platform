@@ -41,6 +41,7 @@ services:
       WERC_BASE_URL: ${WERC_BASE_URL:-http://127.0.0.1:5031}
       WERC_ACCOUNT_ID: ${WERC_ACCOUNT_ID:-}
       WERC_TOKEN: ${WERC_TOKEN:-}
+      WERC_SEND_ENABLED: ${WERC_SEND_ENABLED:-false}
       APP_API_TOKEN: ${APP_API_TOKEN:-}
       APP_INGEST_KEY: ${APP_INGEST_KEY:-}
       APP_STORAGE_DIR: /app/data/attachments

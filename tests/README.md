@@ -12,6 +12,7 @@
 | WercCollectorTest | Mock SSE：收消息、断线后从持久化游标重连、防重复订阅 |
 | AttachmentServiceTest | 附件下载落盘+元数据、失败保留消息并排重试、422 标记 UNSUPPORTED |
 | GroupAdminTest | 群、项目、归类筛选、暂停采集、身份有效期重叠、管理接口鉴权 |
+| OutboxTest | 审核流程、发送结果映射、临时失败重试、暂停的群不发送 |
 | ApiTest | ingest 鉴权与幂等、查询筛选、分页上限、API Token 鉴权、状态接口 |
 
 2026-12-14 实际运行结果：`mvn clean verify` 成功，**17 个测试全部通过**

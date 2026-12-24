@@ -29,6 +29,10 @@ import java.util.UUID;
  * Attachment upload failure does not lose the message (already stored); it is
  * logged and can be re-fetched later from WeRC within its 24h cache window.
  *
+ * Sending (collector.send-enabled=true): a second thread asks the backend for
+ * approved messages, posts them to WeRC, and reports WeRC's answer. Each item
+ * carries a fixed Idempotency-Key, so repeating it never sends twice.
+ *
  * Config: collector.properties next to the working directory, or pass a path
  * as args[0]. See config/collector.properties.example.
  */
@@ -74,6 +78,13 @@ public class CollectorClient {
                     + "ingest key would travel in clear text.");
         }
 
+        if (Boolean.parseBoolean(cfg("collector.send-enabled", "false"))) {
+            Thread sender = new Thread(() -> sendLoop(wercBase, accountId, token,
+                    serverBase, ingestKey), "outbox-sender");
+            sender.setDaemon(true);
+            sender.start();
+        }
+
         long position = readPosition(positionFile,
                 Long.parseLong(cfg("collector.initial-position", "0")));
         long backoffSeconds = 2;
@@ -94,6 +105,86 @@ public class CollectorClient {
             backoffSeconds = Math.min(60, backoffSeconds * 2);
             position = readPosition(positionFile, position);
         }
+    }
+
+    private void sendLoop(String wercBase, String accountId, String token,
+                          String serverBase, String ingestKey) {
+        System.out.println("sending approved messages is enabled");
+        long delay = 2;
+        while (running) {
+            try {
+                boolean sent = sendNext(wercBase, accountId, token, serverBase, ingestKey);
+                delay = 2;
+                if (sent) {
+                    continue;
+                }
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                System.err.println("outbox error: " + e.getMessage() + ", retry in " + delay + "s");
+                delay = Math.min(60, delay * 2);
+            }
+            try {
+                Thread.sleep(delay * 1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** Send one approved message. Returns false when nothing is waiting. */
+    private boolean sendNext(String wercBase, String accountId, String token,
+                             String serverBase, String ingestKey) throws Exception {
+        String account = "account_id=" + URLEncoder.encode(accountId, StandardCharsets.UTF_8);
+        HttpResponse<String> next = http.send(
+                HttpRequest.newBuilder(URI.create(serverBase + "/api/ingest/outbox/next?" + account))
+                        .header("X-Ingest-Key", ingestKey)
+                        .timeout(Duration.ofSeconds(30))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (next.statusCode() == 204) {
+            return false;
+        }
+        if (next.statusCode() != 200) {
+            throw new IOException("outbox HTTP " + next.statusCode());
+        }
+        long itemId = Long.parseLong(next.headers().firstValue("X-Outbox-Id").orElseThrow(
+                () -> new IOException("outbox response has no X-Outbox-Id")));
+        String deliveryKey = next.headers().firstValue("X-Delivery-Key").orElseThrow(
+                () -> new IOException("outbox response has no X-Delivery-Key"));
+        int status = 0;
+        String answer = "";
+        try {
+            HttpResponse<String> response = http.send(
+                    HttpRequest.newBuilder(URI.create(wercBase + "/api/v1/messages/send-text"))
+                            .header("Authorization", "Bearer " + token)
+                            .header("Content-Type", "application/json")
+                            .header("Idempotency-Key", deliveryKey)
+                            .timeout(Duration.ofSeconds(30))
+                            .POST(HttpRequest.BodyPublishers.ofString(next.body(), StandardCharsets.UTF_8))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            status = response.statusCode();
+            answer = response.body();
+        } catch (IOException e) {
+            // Reported as status 0; the backend schedules a retry with the same key.
+            System.err.println("WeRC send failed for outbox item " + itemId + ": " + e.getMessage());
+        }
+        HttpResponse<String> result = http.send(
+                HttpRequest.newBuilder(URI.create(serverBase + "/api/ingest/outbox/" + itemId
+                                + "/result?" + account + "&werc_status=" + status))
+                        .header("X-Ingest-Key", ingestKey)
+                        .header("Content-Type", "application/json")
+                        .timeout(Duration.ofSeconds(30))
+                        .POST(HttpRequest.BodyPublishers.ofString(answer, StandardCharsets.UTF_8))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (result.statusCode() != 200) {
+            throw new IOException("outbox result HTTP " + result.statusCode());
+        }
+        System.out.println("outbox item " + itemId + " handed to WeRC, HTTP " + status);
+        return true;
     }
 
     /** One SSE connection. Returns the last confirmed position. */
@@ -128,11 +219,11 @@ public class CollectorClient {
                     if ("message.received".equals(eventType) && data.length() > 0) {
                         long eventPosition = eventId != null
                                 ? Long.parseLong(eventId) : extractPosition(data.toString());
-                        pushWithRetry(serverBase, ingestKey, accountId,
+                        boolean stored = pushWithRetry(serverBase, ingestKey, accountId,
                                 eventPosition, data.toString());
                         position = Math.max(position, eventPosition);
                         writePosition(positionFile, position);
-                        if (downloadMedia) {
+                        if (downloadMedia && stored) {
                             maybeUploadAttachment(wercBase, accountId, token,
                                     serverBase, ingestKey, eventPosition, data.toString());
                         }
@@ -158,7 +249,8 @@ public class CollectorClient {
         return position;
     }
 
-    private void pushWithRetry(String serverBase, String ingestKey, String accountId,
+    /** Returns false when the backend skipped the row (paused or purged group). */
+    private boolean pushWithRetry(String serverBase, String ingestKey, String accountId,
                                long position, String rawRowJson) throws Exception {
         String body = "{\"account_id\":" + jsonString(accountId)
                 + ",\"position\":" + position
@@ -176,7 +268,7 @@ public class CollectorClient {
                 HttpResponse<String> response = http.send(request,
                         HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 200) {
-                    return;
+                    return !response.body().contains("\"messageId\":-1");
                 }
                 System.err.println("ingest HTTP " + response.statusCode()
                         + " for position " + position + ", retry in " + delay + "s");

@@ -106,3 +106,23 @@ CREATE TABLE IF NOT EXISTS wx_audit_event (
     details_json TEXT NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS wx_outbox (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    group_id BIGINT NOT NULL,
+    project_id BIGINT,
+    body TEXT NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    delivery_key VARCHAR(128) NOT NULL UNIQUE,
+    attempt_count INT NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NOT NULL,
+    werc_send_id VARCHAR(128),
+    delivery_note VARCHAR(1024),
+    delivered_at DATETIME,
+    created_by VARCHAR(128) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by VARCHAR(128),
+    reviewed_at DATETIME,
+    review_note VARCHAR(1000),
+    FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE,
+    FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE SET NULL
+);

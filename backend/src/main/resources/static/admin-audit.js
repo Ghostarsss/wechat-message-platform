@@ -4,7 +4,8 @@ Admin.addTab({
   async render() {
     const {h, api, panel, table, time} = Admin;
     const names = {
-      group_registered: '登记群聊', group_collection_changed: '修改采集开关'
+      group_registered: '登记群聊', group_collection_changed: '修改采集开关',
+      outbox_approved: '批准发送', outbox_rejected: '驳回发送', outbox_retried: '重试发送'
     };
     const rows = await api('/api/admin/audit');
     return panel('操作记录', '最近 100 条管理操作和后台任务记录。',

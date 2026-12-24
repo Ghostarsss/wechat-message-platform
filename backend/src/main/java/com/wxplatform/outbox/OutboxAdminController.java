@@ -1,0 +1,62 @@
+package com.wxplatform.outbox;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.wxplatform.common.Db;
+import com.wxplatform.common.Inputs;
+import com.wxplatform.config.WercProperties;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+
+/** Review queue for messages that will be sent to WeChat groups. */
+@RestController
+@RequestMapping("/api/admin/outbox")
+public class OutboxAdminController {
+
+    private final OutboxService outbox;
+    private final OutboxDeliveryWorker worker;
+    private final WercProperties werc;
+
+    public OutboxAdminController(OutboxService outbox, OutboxDeliveryWorker worker, WercProperties werc) {
+        this.outbox = outbox;
+        this.worker = worker;
+        this.werc = werc;
+    }
+
+    /** delivery: direct (this backend sends), collector (Windows client sends), off. */
+    @GetMapping
+    public Map<String, Object> list() {
+        String delivery = !werc.isEnabled() ? "collector" : worker.isAvailable() ? "direct" : "off";
+        return Db.map("delivery", delivery, "items", outbox.list());
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> create(@RequestBody JsonNode body) {
+        long groupId = Inputs.id(body.path("groupId"), "目标群");
+        Long projectId = body.hasNonNull("projectId") ? Inputs.id(body.get("projectId"), "项目") : null;
+        String text = Inputs.text(body, "body", "消息内容", OutboxService.MAX_BYTES);
+        return Db.map("id", outbox.createDraft(groupId, projectId, text), "status", "pending_review");
+    }
+
+    @PostMapping("/{itemId}/review")
+    public Map<String, Object> review(@PathVariable long itemId, @RequestBody JsonNode body) {
+        String decision = Inputs.text(body, "decision", "审核结果", 10);
+        Inputs.check(decision.equals("approve") || decision.equals("reject"), "审核结果无效");
+        outbox.review(itemId, decision.equals("approve"), Inputs.optionalText(body, "note", "备注", 1000));
+        return Db.map("saved", true);
+    }
+
+    @PostMapping("/{itemId}/retry")
+    public Map<String, Object> retry(@PathVariable long itemId) {
+        outbox.retry(itemId);
+        return Db.map("saved", true);
+    }
+}

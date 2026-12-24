@@ -15,3 +15,7 @@ collector.download-media=true
 # First run only; afterwards the position file wins.
 collector.initial-position=0
 collector.position-file=collector-position.txt
+
+# Send messages approved in the admin page through WeRC. The token needs
+# messages:send, operations:create and messages:execute.
+collector.send-enabled=false

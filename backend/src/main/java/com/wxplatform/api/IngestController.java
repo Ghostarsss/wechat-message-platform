@@ -11,10 +11,14 @@ import com.wxplatform.message.WercMessageParser;
 import com.wxplatform.message.WxAttachment;
 import com.wxplatform.message.WxAttachmentMapper;
 import com.wxplatform.message.WxMessageMapper;
+import com.wxplatform.outbox.OutboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -50,6 +54,7 @@ public class IngestController {
     private final WxMessageMapper messageMapper;
     private final WxAttachmentMapper attachmentMapper;
     private final ObjectMapper objectMapper;
+    private final OutboxService outbox;
 
     public IngestController(AppProperties appProperties,
                             WercMessageParser parser,
@@ -57,7 +62,8 @@ public class IngestController {
                             AttachmentService attachmentService,
                             WxMessageMapper messageMapper,
                             WxAttachmentMapper attachmentMapper,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper,
+                            OutboxService outbox) {
         this.appProperties = appProperties;
         this.parser = parser;
         this.persistence = persistence;
@@ -65,6 +71,46 @@ public class IngestController {
         this.messageMapper = messageMapper;
         this.attachmentMapper = attachmentMapper;
         this.objectMapper = objectMapper;
+        this.outbox = outbox;
+    }
+
+    /**
+     * Next approved message for the collector to send. The body is the exact
+     * WeRC send-text request; 204 means nothing is waiting.
+     */
+    @GetMapping("/outbox/next")
+    public ResponseEntity<?> nextOutbox(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestParam("account_id") String accountId) {
+        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
+        if (authError != null) {
+            return authError;
+        }
+        OutboxService.Delivery delivery = outbox.next(accountId);
+        if (delivery == null) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok()
+                .header("X-Outbox-Id", Long.toString(delivery.id()))
+                .header("X-Delivery-Key", delivery.deliveryKey())
+                .contentType(new MediaType("application", "json", java.nio.charset.StandardCharsets.UTF_8))
+                .body(delivery.requestBody());
+    }
+
+    /** WeRC's unmodified answer; werc_status 0 means WeRC was unreachable. */
+    @PostMapping("/outbox/{itemId}/result")
+    public ResponseEntity<Map<String, Object>> outboxResult(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @PathVariable long itemId,
+            @RequestParam("account_id") String accountId,
+            @RequestParam("werc_status") int wercStatus,
+            @RequestBody(required = false) String body) {
+        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
+        if (authError != null) {
+            return authError;
+        }
+        outbox.report(itemId, accountId, wercStatus, body);
+        return ResponseEntity.ok(Map.of("recorded", true));
     }
 
     /**

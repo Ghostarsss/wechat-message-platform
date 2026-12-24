@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: wechat-message-platform
+  task:
+    scheduling:
+      pool:
+        # Model calls and deliveries run on schedules and must not hold up
+        # each other or the attachment retry scan.
+        size: 4
   datasource:
     url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:wechat_platform}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
     username: ${DB_USERNAME:root}
@@ -45,6 +51,9 @@ werc:
   # To only collect new messages, first check the current tail position with
   # the polling endpoint and put that value here. See README.
   initial-position: ${WERC_INITIAL_POSITION:0}
+  # Send approved outbox messages through WeRC (direct mode only). The token
+  # needs messages:send, operations:create and messages:execute.
+  send-enabled: ${WERC_SEND_ENABLED:false}
   reconnect:
     initial-delay-seconds: 2
     max-delay-seconds: 60

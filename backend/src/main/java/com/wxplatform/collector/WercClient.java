@@ -23,8 +23,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thin client for the WeRC local HTTP API. Only read endpoints are used:
- * this platform never sends WeChat messages.
+ * Thin client for the WeRC local HTTP API. The only sending endpoint used is
+ * messages/send-text, for messages approved in the outbox.
  *
  * Contract (WeRC docs/bot-client.md + contracts/openapi.json):
  * <ul>
@@ -234,6 +234,26 @@ public class WercClient {
                             .map(result -> result.path("text").asText(""));
                 })
                 .timeout(Duration.ofMinutes(12));
+    }
+
+    public record SendReply(int status, String body) {
+    }
+
+    /**
+     * Send one approved text. WeRC treats a repeated Idempotency-Key as the
+     * same task and returns its state, so a retry never sends twice. HTTP
+     * errors are returned, not thrown; only connection problems throw.
+     */
+    public Mono<SendReply> sendText(String idempotencyKey, String requestBody) {
+        return webClient.post()
+                .uri("/api/v1/messages/send-text")
+                .header("Idempotency-Key", idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(requestBody)
+                .exchangeToMono(response -> response.bodyToMono(String.class)
+                        .defaultIfEmpty("")
+                        .map(body -> new SendReply(response.statusCode().value(), body)))
+                .timeout(Duration.ofSeconds(30));
     }
 
     private static String maskAccount(String accountId) {

@@ -11,7 +11,8 @@
   「Bot 接入 → 启动并授权 Bot」后生成的连接配置里，与 `account_id`、地址一起提供。
 - 本项目需要 `messages:read`、`media:read`、`media:write`；自动语音转写额外需要 `operations:create`
   （media:write 用于触发 WeRC 下载并缓存附件本体，不发送任何消息）。
-  本项目不调用任何发送接口，不自动回复。
+  发送已批准的消息需要 `messages:send`、`operations:create`、`messages:execute`，只调用
+  `POST /api/v1/messages/send-text`，并携带固定的 `Idempotency-Key`。
 
 ## 原生消息流（主通道）
 

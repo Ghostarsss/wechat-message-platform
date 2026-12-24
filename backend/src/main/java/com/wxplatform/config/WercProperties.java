@@ -16,6 +16,8 @@ public class WercProperties {
     private String token = "";
     /** SSE or POLLING. */
     private String mode = "SSE";
+    /** Allow this backend to send approved outbox messages through WeRC. */
+    private boolean sendEnabled = false;
     /** Used only when no cursor row exists yet. */
     private long initialPosition = 0;
 
@@ -51,6 +53,8 @@ public class WercProperties {
     public void setToken(String token) { this.token = token; }
     public String getMode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
+    public boolean isSendEnabled() { return sendEnabled; }
+    public void setSendEnabled(boolean sendEnabled) { this.sendEnabled = sendEnabled; }
     public long getInitialPosition() { return initialPosition; }
     public void setInitialPosition(long initialPosition) { this.initialPosition = initialPosition; }
     public Reconnect getReconnect() { return reconnect; }

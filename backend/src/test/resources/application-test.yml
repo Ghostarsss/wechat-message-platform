@@ -23,6 +23,8 @@ werc:
     retry-scan-seconds: 3600
 
 app:
+  # Background workers are called directly by the tests.
+  worker-initial-delay-ms: 3600000
   storage-dir: target/test-attachments
   api-token: test-api-token
   ingest-key: test-ingest-key

@@ -177,3 +177,32 @@ CREATE TABLE IF NOT EXISTS wx_audit_event (
     PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'admin and worker audit trail';
+
+-- ---------------------------------------------------------------------------
+-- Messages to send. delivery_key is the WeRC Idempotency-Key and never
+-- changes, so repeated attempts cannot send the same item twice.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS wx_outbox (
+    id              BIGINT        NOT NULL AUTO_INCREMENT,
+    group_id        BIGINT        NOT NULL,
+    project_id      BIGINT        NULL,
+    body            TEXT          NOT NULL,
+    status          VARCHAR(32)   NOT NULL COMMENT 'pending_review / approved / rejected / sent / failed / unknown',
+    delivery_key    VARCHAR(128)  NOT NULL,
+    attempt_count   INT           NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME      NOT NULL,
+    werc_send_id    VARCHAR(128)  NULL COMMENT 'WeRC outbox id',
+    delivery_note   VARCHAR(1024) NULL COMMENT 'result shown to the admin',
+    delivered_at    DATETIME      NULL COMMENT 'when WeRC gave a final answer',
+    created_by      VARCHAR(128)  NOT NULL,
+    created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by     VARCHAR(128)  NULL,
+    reviewed_at     DATETIME      NULL,
+    review_note     VARCHAR(1000) NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_delivery_key (delivery_key),
+    KEY idx_status_next (status, next_attempt_at),
+    CONSTRAINT fk_outbox_group FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE,
+    CONSTRAINT fk_outbox_project FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE SET NULL
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'messages waiting for review and delivery';

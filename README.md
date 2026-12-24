@@ -22,6 +22,7 @@
 - 内置管理页面：消息总览、采集状态、组合筛选、消息详情、附件预览/下载、
   原始 JSON 查看与失败附件重试。
 - 管理后台：群与项目、成员身份、消息归类和操作记录。
+- 审核发送：消息经管理员批准后由 WeRC 发出，默认关闭。
 - 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
   Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
   不需要把 WeRC 本机 API 暴露到公网。
@@ -141,6 +142,7 @@ wechat-message-platform/
 | `WERC_INITIAL_POSITION` | 首次运行起始 position（之后以 DB 游标为准） | 0 |
 | `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
 | `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
+| `WERC_SEND_ENABLED` | 直连模式下发送已批准的消息，令牌需要 `messages:send`、`operations:create`、`messages:execute` | `false` |
 | `WERC_TOKEN` 所需权限 | 自动语音转写额外需要 `operations:create` 与 `media:read` | — |
 | `APP_API_TOKEN` | 查询 API 鉴权（X-Api-Token），对外服务必填 | 空 |
 | `APP_INGEST_KEY` | 采集客户端推送鉴权（X-Ingest-Key） | 空（ingest 禁用） |
@@ -162,7 +164,9 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 | `POST /api/attachments/{id}/retry` | 手动重试附件下载 |
 | `/api/admin/groups`、`/api/admin/projects`、`/api/admin/members`、`/api/admin/roles` | 群、项目、成员与身份管理 |
 | `GET/PUT /api/admin/messages/{id}/projects` | 查看、修改消息所属项目 |
+| `/api/admin/outbox` | 待发送消息：新建、审核、重试 |
 | `GET /api/admin/audit` | 最近的操作记录 |
+| `GET /api/ingest/outbox/next`、`POST /api/ingest/outbox/{id}/result` | 采集端领取待发送消息并回报结果 |
 | `POST /api/ingest/messages` | 采集客户端推送消息（X-Ingest-Key） |
 | `POST /api/ingest/attachments` | 采集客户端上传附件本体（X-Ingest-Key） |
 
@@ -178,6 +182,7 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 
 - `wx_group`、`wx_project`、`wx_group_project`、`wx_member`、`wx_project_role`、
   `wx_message_project`：群、项目、成员身份与消息归类。
+- `wx_outbox`：待发送消息及审核、发送结果。
 - `wx_setting`、`wx_audit_event`：后台设置与操作记录。
 
 建表脚本：`sql/schema.sql`（幂等，可重复执行）。升级后请重新执行一次。
@@ -204,7 +209,7 @@ cd backend && ./mvnw test
 
 ## 安全说明
 
-- 只采集、只存储；不发送消息、不自动回复、不修改 WeRC 或微信客户端。
+- 发送默认关闭；开启后也只发送管理员批准的消息。不修改 WeRC 或微信客户端。
 - WeRC API 只监听本机回环，不要映射到公网；后端对外服务必须设置
   `APP_API_TOKEN`/`APP_INGEST_KEY` 并走 HTTPS。
 - 附件文件名与存储路径做清洗和防穿越校验，下载接口只按附件 ID 读取。

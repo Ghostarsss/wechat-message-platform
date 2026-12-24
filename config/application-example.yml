@@ -19,6 +19,7 @@ WERC_TOKEN: "paste-bot-token-here"
 WERC_MODE: SSE            # SSE or POLLING
 WERC_INITIAL_POSITION: "0"  # first run only; 0 = replay all persisted history
 WERC_MEDIA_DOWNLOAD: "true"
+WERC_SEND_ENABLED: "false"  # "true" = send messages approved in the admin page
 
 # --- This backend ---
 SERVER_PORT: 8080

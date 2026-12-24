@@ -118,7 +118,7 @@ const Admin = (() => {
       if (token === renderToken) $('view').replaceChildren(...[content].flat());
     } catch (error) {
       if (token !== renderToken) return;
-      $('view').replaceChildren(h('p', {class: 'empty'}, '内容没有加载成功。'), button('重新加载', refresh));
+      $('view').replaceChildren(h('p', {class: 'empty'}, '内容没有加载成功。'), button('重新加载', () => open(current)));
       notice(error.message, true);
     }
   }
