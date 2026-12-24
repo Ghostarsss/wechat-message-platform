@@ -290,7 +290,8 @@ public class IngestController {
             @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
             @RequestBody JsonNode body) {
         CollectorService.Identity who = collectors.require(ingestKey, body.path("account_id").asString(null), null);
-        Map<String, Object> job = media.claim(who.accountId(), who.instance(), "collector:" + who.instance());
+        Map<String, Object> job = media.claim(who.accountId(), who.instance(), "collector:" + who.instance(),
+                body.path("voice").isBoolean() ? body.path("voice").asBoolean() : null);
         return job == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(job);
     }
 

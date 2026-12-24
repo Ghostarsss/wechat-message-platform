@@ -42,19 +42,25 @@ docker compose up -d --build     # 或按形态 C 手工部署 jar
 并用 Nginx/Caddy 等把后端放到 HTTPS 后面（ingest 携带消息内容和 key，
 明文 HTTP 不可接受，内网测试除外）。
 
-Windows 采集机：
+Windows 采集机（不需要安装 Java）：
 
-1. 安装 JDK 17+。
-2. 复制 `config/collector.properties.example` 为 `collector/collector.properties`，
-   填 WeRC 的 account_id/token、服务器地址和 ingest key。
-3. 运行 `scripts\run-collector.bat`。建议用 Windows 任务计划程序或
-   NSSM 等把它做成开机自启服务；位置文件 `collector-position.txt`
-   保证重启后续传，服务器靠唯一键去重。
+1. 在管理后台“采集状态”页登记采集端，得到绑定码（30 分钟内有效，只能用一次）。
+2. 从 GitHub Actions 最近一次成功的运行中下载 `WechatCollector-windows`，解压到固定目录，
+   双击 `WechatCollector\WechatCollector.exe`。程序没有代码签名，Windows 可能提示来源未知。
+3. 填写 WeRC 账号 ID、令牌、后台 HTTPS 地址和绑定码，点“保存并启动”。
+4. 需要时勾选“登录 Windows 后自动启动”。关闭窗口后程序留在系统托盘。
 
-采集客户端行为：订阅本机 WeRC SSE → 逐条 POST 到
-`/api/ingest/messages`（失败退避重试，服务器 200 后才推进本地位置）→
-图片/文件/视频再从 WeRC 下载本体并上传到 `/api/ingest/attachments`。
+配置、进度和日志在 `%LOCALAPPDATA%\WechatCollector`。配置文件里有凭据，不要发给别人。
+注销 Windows 或退出微信会停止收消息，只断开远程桌面不影响。
 
+采集端只上传已登记群的消息，每 20 秒上报一次心跳，超过 90 秒没有心跳后台显示离线。
+附件和语音转写任务保存在服务器上，采集端领取后从本机 WeRC 读取并上传，失败可在后台重试。
+凭据失效或后台连续拒绝时，采集端停在原位置并显示原因，不会跳过消息。
+
+**从旧采集端升级**：先停旧程序，把旧的 `collector.properties` 和两个进度文件复制到
+`%LOCALAPPDATA%\WechatCollector`，再启动新程序。已有消息保存在来源实例 `default` 下，
+登记采集端时来源实例请留空，否则旧消息会被当成新来源再存一次。
+全部换成独立凭据后，清空服务器的 `APP_INGEST_KEY`，旧的共用凭据随即失效。
 ## 形态 C：Linux 手工部署 jar（不用 Docker）
 
 ```bash

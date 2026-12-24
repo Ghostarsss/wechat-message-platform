@@ -1,9 +1,8 @@
 @echo off
-rem Standalone collector on the Windows host next to WeRC.
-rem Requires JDK 17+ and collector\collector.properties (see config example).
+rem Run the collector from source. Requires JDK 21 and Maven.
+rem Normal users should start the packaged WechatCollector.exe instead.
 setlocal
 cd /d %~dp0..\collector
-if not exist classes mkdir classes
-javac -d classes src\CollectorClient.java || exit /b 1
-java -cp classes CollectorClient collector.properties
+call mvn -q -DskipTests package || exit /b 1
+java -jar target\app\wechat-collector.jar --console collector.properties
 endlocal

@@ -1,23 +1,24 @@
-# Standalone collector (Windows host next to WeRC -> remote Spring Boot).
-# Copy to collector/collector.properties and fill in. Never commit secrets.
+# Windows 采集端配置。双击 WechatCollector.exe 可在窗口中填写，一般不需要手工编辑。
+# 手工运行时复制为 collector/collector.properties。不要提交真实凭据。
 
-# WeRC local API (from WeRC desktop: Bot 接入 -> generated connection config)
+# WeRC 本机接口（WeRC 桌面端：Bot 接入 -> 生成的连接配置）
 werc.base-url=http://127.0.0.1:5031
 werc.account-id=acct_xxxxxxxx
 werc.token=paste-bot-token-here
 
-# Remote Spring Boot backend. Use HTTPS in production.
+# 后台地址。远程后台必须使用 HTTPS，否则拒绝启动。
 server.base-url=https://your-server.example.com
-server.ingest-key=same-value-as-APP_INGEST_KEY-on-the-server
+# 绑定后自动写入。旧的共用 APP_INGEST_KEY 仍可填在这里，但建议在后台登记采集端后换成独立凭据。
+server.ingest-key=
 
-# Download image/file/video bodies from WeRC and upload them to the server.
+# 上传图片、文件、视频和语音。令牌需要 media:read 和 media:write。
 collector.download-media=true
-# First run only; afterwards the position file wins.
+# 只在首次运行时使用，之后以进度文件为准。
 collector.initial-position=0
 collector.position-file=collector-position.txt
-# Progress of sender/mention updates. The token needs events:read.
+# 发言人和 @ 信息更新的进度。令牌需要 events:read。
 collector.event-position-file=collector-event-position.txt
 
-# Send messages approved in the admin page through WeRC. The token needs
-# messages:send, operations:create and messages:execute.
+# 发送后台审核通过的消息。令牌需要 messages:send、messages:read、operations:create
+# 和 messages:execute；后台还要给这台采集端“允许发送”。
 collector.send-enabled=false

@@ -72,7 +72,7 @@
 wechat-message-platform/
 ├── backend/        Spring Boot 后端（Java 21，Web + WebFlux WebClient，
 │                   MyBatis-Plus，MySQL 8；内置管理页面静态资源）
-├── collector/      跨机器模式的独立采集客户端（纯 JDK 17，零依赖）
+├── collector/      跨机器模式的 Windows 采集端（自动构建打包，使用者不需要装 Java）
 ├── frontend/       管理页面说明（页面由后端内置提供）
 ├── sql/            MySQL 建库建表脚本 schema.sql
 ├── scripts/        启动、采集客户端、WeRC 连通性验证脚本（Windows/Linux）
@@ -128,7 +128,7 @@ wechat-message-platform/
    `DB_PASSWORD`，`docker compose up -d --build`，并置于 HTTPS 反向代理之后。
 2. Windows：复制 `config/collector.properties.example` 为
    `collector/collector.properties` 并填好 WeRC 与服务器配置，
-   运行 `scripts\run-collector.bat`。
+   运行打包好的 `WechatCollector.exe`，步骤见 docs/deployment.md。
 
 详见 `docs/deployment.md`。不要让 Linux 服务器直接访问 Windows 的
 127.0.0.1，也不要把 WeRC 的 5031 端口映射到公网。

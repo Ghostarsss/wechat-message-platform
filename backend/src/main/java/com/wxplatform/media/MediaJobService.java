@@ -37,9 +37,14 @@ public class MediaJobService {
         this.storage = storage;
     }
 
-    /** 领取一项任务，没有则返回 null。语音缓存时间短，优先处理；大视频放在最后。 */
+    /**
+     * 领取一项任务，没有则返回 null。
+     *
+     * @param voice true 只领语音，false 只领其他附件，null 不限
+     */
+    // 语音缓存时间短，优先处理；大视频放在最后。
     @Transactional
-    public Map<String, Object> claim(String accountId, String instance, String owner) {
+    public Map<String, Object> claim(String accountId, String instance, String owner, Boolean voice) {
         LocalDateTime now = LocalDateTime.now();
         Map<String, Object> row = db.one("SELECT a.id, a.position, a.media_kind, a.status, a.lease_epoch "
                         + "FROM wx_attachment a JOIN wx_message m ON m.id = a.message_id "
@@ -50,6 +55,7 @@ public class MediaJobService {
                         + "AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?)) "
                         + "OR (a.status = 'SUCCESS' AND a.transcript_status = 'PENDING' "
                         + "AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?))) "
+                        + (voice == null ? "" : voice ? "AND a.media_kind = 'VOICE' " : "AND a.media_kind <> 'VOICE' ")
                         + "ORDER BY CASE a.media_kind WHEN 'VOICE' THEN 0 WHEN 'IMAGE' THEN 1 WHEN 'FILE' THEN 2 "
                         + "ELSE 3 END, a.id DESC LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
                 accountId, instance, true, now, properties.getMedia().getMaxRetries(), now, now);
