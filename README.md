@@ -26,6 +26,11 @@
 - AI 助手：有人 @ 机器人时根据群聊内容生成回复，默认需要审核。
 - 归档清理：按群设置保留天数，或预览后清理现有归档。默认永久保留。
 - 日报周报：定时或手动总结各群消息，只在后台查看。
+- 资料与检索：解析群文件和上传的资料，管理版本，比较表格变化，在本机检索原话和文件。群回复附依据。
+- 项目结论：AI 整理候选，管理员确认后生效，原文失效时自动停用。
+- 会议与待办：导入逐字稿，整理纪要和待办，由本人确认。
+- 邮件：只读收取支持 IMAP 的邮箱。
+- 自动提醒：表格更新比较和关键词提醒。
 - 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
   Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
   不需要把 WeRC 本机 API 暴露到公网。
@@ -41,10 +46,8 @@
 
 ### 首次进入
 
-1. 点击页面右上角「API Token」。
-2. 输入启动后端时配置的 `APP_API_TOKEN`，保存后页面会自动加载数据。
-3. Token 只保存在当前浏览器的本地存储中；不要在公共电脑上保存，也不要
-   将 Token 截图或发送给他人。更换 Token 后，在页面重新设置即可。
+1. 按提示填写启动后端时配置的 `APP_API_TOKEN`，设置登录名和密码，创建首个管理员。
+2. 之后用账号密码登录。详见 [docs/admin.md](docs/admin.md)。
 
 ### 日常查看
 
@@ -149,6 +152,7 @@ wechat-message-platform/
 | `APP_COOKIE_SECURE` | 登录 Cookie 只走 HTTPS；必须用 http://内网IP 时设 false | true |
 | `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
 | `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
+| `APP_INDEX_DIR` | 检索目录，只能由一个后端进程使用。删除后从数据库重建，不需要备份 | ./data/index |
 | `APP_SECRET_KEY` / `APP_SECRET_FILE` | 加密 AI Key 的密钥（32 字节 Base64）或密钥文件 | 空 / `./data/secret/ai-config.key` |
 | `WERC_SEND_ENABLED` | 直连模式下发送已批准的消息，令牌需要 `messages:send`、`operations:create`、`messages:execute` | `false` |
 | `WERC_TOKEN` 所需权限 | 补全发送人和 @ 对象需要 `events:read`；自动语音转写额外需要 `operations:create` 与 `media:read` | — |
@@ -203,17 +207,14 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 
 ## 测试与联调状态
 
-自动化测试（H2 + Mock SSE，不需要真实 WeRC）：
+自动化测试（测试用 MySQL 8.4 容器 + 模拟的 WeRC，需要 Docker，不需要真实 WeRC）。每次推送后由 GitHub Actions 运行：
 
 ```bash
-cd backend && ./mvnw test
+cd backend && mvn verify
 ```
 
 覆盖解析、去重、游标事务、断线重连、附件失败重试、ingest 鉴权幂等、
 查询筛选等，清单见 `tests/README.md`。
-2026-12-14 实际结果：`mvn clean verify` 成功，17 个测试全部通过；
-`sql/schema.sql` 已在 MariaDB 10.11 上实际执行验证（建表、幂等重跑、
-唯一键与外键），MySQL 8 本体与 Docker Compose 未在此环境验证。
 
 **真实 WeRC 联调需要在装有微信 + WeRC 的 Windows 机器上按
 `tests/README.md` 的清单人工执行**；Mock 测试通过不等于真实联调通过。

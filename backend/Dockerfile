@@ -8,7 +8,7 @@ RUN mvn -q -DskipTests package
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 RUN useradd --system --home /app appuser \
-    && mkdir -p /app/data/attachments /app/data/secret /app/logs \
+    && mkdir -p /app/data/attachments /app/data/secret /app/data/index /app/logs \
     && chown -R appuser /app
 COPY --from=build /build/target/wechat-message-platform-1.0.0.jar /app/app.jar
 USER appuser

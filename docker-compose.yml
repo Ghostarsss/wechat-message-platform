@@ -50,17 +50,21 @@ services:
       # 业务时区，决定写入和显示的本地时间
       APP_TIME_ZONE: ${APP_TIME_ZONE:-Asia/Shanghai}
       APP_STORAGE_DIR: /app/data/attachments
+      # 检索目录只能由一个后端实例使用，删除后会从数据库重建
+      APP_INDEX_DIR: /app/data/index
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       APP_SECRET_FILE: /app/data/secret/ai-config.key
     ports:
       - "8080:8080"
     volumes:
       - attachments:/app/data/attachments
+      - search-index:/app/data/index
       - app-secret:/app/data/secret
       - backend-logs:/app/logs
 
 volumes:
   mysql-data:
   attachments:
+  search-index:
   app-secret:
   backend-logs:

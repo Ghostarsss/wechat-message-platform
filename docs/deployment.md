@@ -85,3 +85,16 @@ java -jar target/wechat-message-platform-1.0.0.jar
 
 控制台 + `logs/wechat-message-platform.log`（可用 `LOG_FILE` 改路径）。
 日志不输出 token 和消息正文，只记录 position、类型、会话和状态。
+
+## 升级到 2026-12 版本
+
+1. 先备份数据库、附件目录和加密密钥文件。后端启动时会自动升级表结构（V2 到 V11），升级后不要再手工执行 `sql/schema.sql`。
+2. 服务器需要 Java 21。
+3. 设置 `APP_API_TOKEN`，启动后在网页创建首个管理员。用 `http://内网IP` 访问时，设置 `APP_COOKIE_SECURE=false`。
+4. 检查群登记。未登记的群和私聊不再保存。
+5. 首次启动会从数据库建立检索目录，数据较多时需要一段时间，期间可以正常收消息。`APP_INDEX_DIR` 所在磁盘要预留空间，
+   Docker 部署已单独挂载 `search-index`。
+6. 已收到的群文件会在后台陆续解析。
+7. 更换 Windows 采集程序时，先复制旧的配置和位置文件，来源实例保持原值，再在“采集状态”绑定。
+
+需要退回旧程序时，请恢复升级前的数据库备份。
