@@ -5,6 +5,7 @@ import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import com.wxplatform.config.WercProperties;
 import com.wxplatform.message.WxMessageMapper;
+import com.wxplatform.retrieval.SearchQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -30,6 +31,7 @@ public class VoiceTranscriptionService {
     private final WercProperties properties;
     private final WxMessageMapper messageMapper;
     private final Db db;
+    private final SearchQueue search;
     private final Set<Long> queued = ConcurrentHashMap.newKeySet();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "voice-transcription");
@@ -38,11 +40,12 @@ public class VoiceTranscriptionService {
     });
 
     public VoiceTranscriptionService(WercClient wercClient, WercProperties properties,
-                                     WxMessageMapper messageMapper, Db db) {
+                                     WxMessageMapper messageMapper, Db db, SearchQueue search) {
         this.wercClient = wercClient;
         this.properties = properties;
         this.messageMapper = messageMapper;
         this.db = db;
+        this.search = search;
     }
 
     public void transcribeAsync(long messageId, long position) {
@@ -82,6 +85,7 @@ public class VoiceTranscriptionService {
             return;
         }
         messageMapper.updateVoiceTranscript(messageId, text);
+        search.message(messageId);
         db.update("UPDATE wx_attachment SET transcript_status = 'DONE', transcript_error = NULL, "
                 + "next_retry_at = NULL WHERE message_id = ? AND media_kind = 'VOICE'", messageId);
     }

@@ -62,6 +62,10 @@ Admin.addTab({
           tag(label, kind)),
         item.sourceMessageId ? h('div', {class: 'meta'}, '引用回复：' + (item.sourceText || '原消息已清理')) : null,
         h('p', {class: 'body-text'}, item.body),
+        item.warnings.length ? h('div', {class: 'meta'}, tag('需要核对', 'bad'), ' ' + item.warnings.join('；')) : null,
+        item.evidence.length ? h('details', {open: item.status === 'pending_review'}, h('summary', {}, '依据（' + item.evidence.length + ' 条，不会发到群里）'),
+          item.evidence.map(e => h('div', {class: 'item'}, h('div', {class: 'meta'}, e.seq + '. ' + e.title + ' ',
+            e.cited ? tag('已采用', 'ok') : null, e.valid === false ? tag('已失效', 'bad') : null), h('div', {}, e.excerpt)))) : null,
         item.reviewedAt ? h('div', {class: 'meta'}, '审核：' + item.reviewedBy + ' · ' + time(item.reviewedAt)
           + (item.reviewNote ? ' · ' + item.reviewNote : '')) : null,
         item.deliveryNote ? h('div', {class: 'meta'}, item.deliveryNote) : null,

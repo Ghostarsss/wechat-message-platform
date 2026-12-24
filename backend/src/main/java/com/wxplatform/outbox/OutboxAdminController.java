@@ -1,6 +1,7 @@
 package com.wxplatform.outbox;
 
 import tools.jackson.databind.JsonNode;
+import com.wxplatform.ai.ReplyEvidence;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import com.wxplatform.config.WercProperties;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 
 /** Review queue for messages that will be sent to WeChat groups. */
@@ -24,18 +26,23 @@ public class OutboxAdminController {
     private final OutboxService outbox;
     private final OutboxDeliveryWorker worker;
     private final WercProperties werc;
+    private final ReplyEvidence evidence;
 
-    public OutboxAdminController(OutboxService outbox, OutboxDeliveryWorker worker, WercProperties werc) {
+    public OutboxAdminController(OutboxService outbox, OutboxDeliveryWorker worker, WercProperties werc,
+                                 ReplyEvidence evidence) {
         this.outbox = outbox;
         this.worker = worker;
         this.werc = werc;
+        this.evidence = evidence;
     }
 
     /** delivery: direct (this backend sends), collector (Windows client sends), off. */
     @GetMapping
     public Map<String, Object> list() {
         String delivery = !werc.isEnabled() ? "collector" : worker.isAvailable() ? "direct" : "off";
-        return Db.map("delivery", delivery, "items", outbox.list());
+        List<Map<String, Object>> items = outbox.list();
+        evidence.attach(items);
+        return Db.map("delivery", delivery, "items", items);
     }
 
     @PostMapping
@@ -51,8 +58,11 @@ public class OutboxAdminController {
     public Map<String, Object> review(@PathVariable long itemId, @RequestBody JsonNode body) {
         String decision = Inputs.text(body, "decision", "审核结果", 10);
         Inputs.check(decision.equals("approve") || decision.equals("reject"), "审核结果无效");
-        outbox.review(itemId, decision.equals("approve"), Inputs.optionalText(body, "note", "备注", 1000),
-                (int) Inputs.id(body.path("revision"), "内容版本"));
+        int revision = (int) Inputs.id(body.path("revision"), "内容版本");
+        if (decision.equals("approve")) {
+            evidence.requireValid(itemId, revision);
+        }
+        outbox.review(itemId, decision.equals("approve"), Inputs.optionalText(body, "note", "备注", 1000), revision);
         return Db.map("saved", true);
     }
 

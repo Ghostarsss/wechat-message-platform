@@ -7,6 +7,8 @@ public class AppProperties {
 
     /** Attachment body directory (relative paths resolve from the working dir). */
     private String storageDir = "./data/attachments";
+    /** 检索目录，删除后会从数据库重建。 */
+    private String indexDir = "./data/index";
     /** 创建首个管理员和脚本调用使用。为空时只能用账号登录。 */
     private String apiToken = "";
     /** X-Ingest-Key for collector pushes. Empty = ingest endpoints disabled. */
@@ -20,6 +22,8 @@ public class AppProperties {
 
     public long getLiveWindowSeconds() { return liveWindowSeconds; }
     public void setLiveWindowSeconds(long liveWindowSeconds) { this.liveWindowSeconds = liveWindowSeconds; }
+    public String getIndexDir() { return indexDir; }
+    public void setIndexDir(String indexDir) { this.indexDir = indexDir; }
     public String getStorageDir() { return storageDir; }
     public void setStorageDir(String storageDir) { this.storageDir = storageDir; }
     public String getApiToken() { return apiToken; }

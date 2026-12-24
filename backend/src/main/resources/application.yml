@@ -91,6 +91,8 @@ app:
   # Local directory for attachment bodies (relative to the working directory
   # unless an absolute path is given).
   storage-dir: ${APP_STORAGE_DIR:./data/attachments}
+  # 检索目录。只能由一个服务进程使用；删除后会从数据库重建，不需要备份。
+  index-dir: ${APP_INDEX_DIR:./data/index}
   # 首次部署时用它创建管理员账号，之后网页使用账号密码登录。
   # 脚本也可以用请求头 X-Api-Token 调用接口，权限等同管理员；不需要时可清空。
   # 未设置且没有账号时，除健康检查外的接口全部拒绝访问。

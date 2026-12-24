@@ -6,6 +6,7 @@ import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import com.wxplatform.config.AppProperties;
 import com.wxplatform.group.GroupService;
+import com.wxplatform.retrieval.SearchQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -53,6 +54,7 @@ public class MessagePersistenceService {
     private final AiReplyQueue replyQueue;
     private final Db db;
     private final AppProperties properties;
+    private final SearchQueue search;
 
     public MessagePersistenceService(WxMessageMapper messageMapper,
                                      WxCursorMapper cursorMapper,
@@ -60,7 +62,8 @@ public class MessagePersistenceService {
                                      GroupService groupService,
                                      AiReplyQueue replyQueue,
                                      Db db,
-                                     AppProperties properties) {
+                                     AppProperties properties,
+                                     SearchQueue search) {
         this.messageMapper = messageMapper;
         this.cursorMapper = cursorMapper;
         this.attachmentMapper = attachmentMapper;
@@ -68,6 +71,7 @@ public class MessagePersistenceService {
         this.replyQueue = replyQueue;
         this.db = db;
         this.properties = properties;
+        this.search = search;
     }
 
     public enum Outcome {
@@ -187,6 +191,9 @@ public class MessagePersistenceService {
             attachment.setUpdatedAt(LocalDateTime.now());
             attachmentMapper.insert(attachment);
             attachmentId = attachment.getId();
+        }
+        if (entity.getContentText() != null) {
+            search.message(entity.getId());
         }
         messageMapper.updateReplyReason(entity.getId(),
                 replyQueue.enqueue(parsed, entity.getId(), kind).name());

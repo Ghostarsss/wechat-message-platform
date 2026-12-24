@@ -22,6 +22,7 @@ app:
   # Background workers are called directly by the tests.
   worker-initial-delay-ms: 3600000
   storage-dir: target/test-attachments
+  index-dir: memory
   api-token: test-api-token
   ingest-key: test-ingest-key
   secret-key: dW5pdC10ZXN0LW9ubHkta2V5LTAxMjM0NTY3ODlhYmM=

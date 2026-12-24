@@ -8,6 +8,7 @@ import com.wxplatform.common.Inputs;
 import com.wxplatform.config.AppProperties;
 import com.wxplatform.group.GroupService;
 import com.wxplatform.message.MessageTime;
+import com.wxplatform.retrieval.SearchQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -56,14 +57,16 @@ public class ImportService {
     private final GroupService groups;
     private final ArchiveService archive;
     private final TransactionTemplate transaction;
+    private final SearchQueue search;
     private final Path folder;
 
     public ImportService(Db db, GroupService groups, ArchiveService archive, TransactionTemplate transaction,
-                         AppProperties properties) {
+                         AppProperties properties, SearchQueue search) {
         this.db = db;
         this.groups = groups;
         this.archive = archive;
         this.transaction = transaction;
+        this.search = search;
         this.folder = Path.of(properties.getStorageDir()).toAbsolutePath().normalize().resolve("imports");
     }
 
@@ -420,6 +423,9 @@ public class ImportService {
             Long messageId = row.nativeKey() == null ? null : existing.get(row.nativeKey());
             if (messageId == null) {
                 messageId = insert(group, row, entry.getKey().raw());
+                if (!row.text().isBlank()) {
+                    search.message(messageId);
+                }
                 created++;
                 if (row.nativeKey() != null) {
                     existing.put(row.nativeKey(), messageId);
