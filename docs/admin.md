@@ -3,12 +3,7 @@
 打开 `http://127.0.0.1:8080/admin.html`，或从消息总览右上角进入。管理接口都在 `/api/admin/**` 下，
 使用请求头 `X-Api-Token`。未设置 `APP_API_TOKEN` 时只能查看，修改类操作会返回 `API_TOKEN_REQUIRED`。
 
-升级到带管理后台的版本后，请重新执行一次 `sql/schema.sql`。脚本可以重复执行，只会补上缺少的表，
-不会改动已有数据。Docker 部署只在首次创建数据库时自动执行脚本，已有数据库需要手动执行：
-
-```bash
-docker compose exec -T mysql mysql -uroot -p"$DB_PASSWORD" < sql/schema.sql
-```
+表结构由后端启动时自动创建和升级（Flyway），不需要再手工执行建表脚本。升级前请先备份数据库。
 
 ## 群与项目
 

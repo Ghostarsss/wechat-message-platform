@@ -34,6 +34,8 @@ class MessagePersistenceTest {
     @Autowired
     JdbcTemplate jdbc;
     @Autowired
+    com.fasterxml.jackson.databind.ObjectMapper mapper;
+    @Autowired
     com.wxplatform.message.WxCursorMapper cursorMapper;
     @Autowired
     com.wxplatform.group.GroupService groupService;
@@ -48,13 +50,14 @@ class MessagePersistenceTest {
     }
 
     @Test
-    void savesMessageRawJsonAndAdvancesCursor() {
+    void savesMessageRawJsonAndAdvancesCursor() throws Exception {
         String raw = TestMessages.text(201, "第一条");
         MessagePersistenceService.SaveResult result =
                 persistence.save(parser.parse(raw, 201L, "acct_test"));
         assertTrue(result.inserted());
         WxMessage saved = messageMapper.selectById(result.messageId());
-        assertEquals(raw, saved.getRawJson());
+        // MySQL 的 JSON 列会重排空格和键顺序，内容必须一致。
+        assertEquals(mapper.readTree(raw), mapper.readTree(saved.getRawJson()));
         assertEquals(201, persistence.currentCursor("acct_test", 0));
     }
 

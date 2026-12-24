@@ -11,10 +11,14 @@ spring:
         # each other or the attachment retry scan.
         size: 4
   datasource:
-    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:wechat_platform}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:wechat_platform}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&sendFractionalSeconds=false&allowPublicKeyRetrieval=true&useSSL=false
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    # 已有数据库从 0 登记，再执行 V1（只补缺少的表）和之后的脚本。
+    baseline-on-migrate: true
+    baseline-version: 0
   servlet:
     multipart:
       max-file-size: 32MB
