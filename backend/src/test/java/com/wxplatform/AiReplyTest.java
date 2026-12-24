@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -107,6 +108,32 @@ class AiReplyTest {
         assertEquals(1, count("wx_ai_reply_job"));
         assertEquals("wechat_message_database",
                 jdbc.queryForObject("SELECT sender_source FROM wx_message", String.class));
+    }
+
+    @Test
+    void quoteCardIsAnsweredWithItsVerifiedSource() {
+        receive(TestMessages.text(720, "门宽定为四米").replace("9007199254741999", "18446744073709551615"));
+        receive(TestMessages.quote(721, "@机器人 为什么", "18446744073709551615", "被改过的预览")
+                .replace("\"member_ids\":[]", "\"member_ids\":[\"wxid_bot\"]"));
+        assertEquals("QUEUED", reason(721));
+        worker.run();
+        verify(aiClient).complete(any(), any(), contains("引用的原消息（wxid_sender1"), any());
+        assertEquals("QUOTE", jdbc.queryForObject("SELECT send_mode FROM wx_outbox", String.class));
+        assertEquals(reasonId(721), jdbc.queryForObject("SELECT source_message_id FROM wx_outbox", Long.class));
+    }
+
+    @Test
+    void quotedTextOfAnotherConversationIsNotUsed() {
+        receive(TestMessages.quote(722, "@机器人 看看", "1", "其他群的内容")
+                .replace("\"member_ids\":[]", "\"member_ids\":[\"wxid_bot\"]")
+                .replace("\"target\":{\"conversation\":\"group1@chatroom\"",
+                        "\"target\":{\"conversation\":\"group2@chatroom\""));
+        worker.run();
+        verify(aiClient).complete(any(), any(), argThat(text -> !text.contains("其他群的内容")), any());
+    }
+
+    private Long reasonId(long position) {
+        return jdbc.queryForObject("SELECT id FROM wx_message WHERE position = ?", Long.class, position);
     }
 
     private String reason(long position) {

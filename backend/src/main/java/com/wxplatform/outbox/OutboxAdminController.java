@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -50,7 +51,21 @@ public class OutboxAdminController {
     public Map<String, Object> review(@PathVariable long itemId, @RequestBody JsonNode body) {
         String decision = Inputs.text(body, "decision", "审核结果", 10);
         Inputs.check(decision.equals("approve") || decision.equals("reject"), "审核结果无效");
-        outbox.review(itemId, decision.equals("approve"), Inputs.optionalText(body, "note", "备注", 1000));
+        outbox.review(itemId, decision.equals("approve"), Inputs.optionalText(body, "note", "备注", 1000),
+                (int) Inputs.id(body.path("revision"), "内容版本"));
+        return Db.map("saved", true);
+    }
+
+    @PutMapping("/{itemId}")
+    public Map<String, Object> edit(@PathVariable long itemId, @RequestBody JsonNode body) {
+        outbox.edit(itemId, (int) Inputs.id(body.path("revision"), "内容版本"),
+                Inputs.text(body, "body", "消息内容", OutboxService.MAX_BYTES));
+        return Db.map("saved", true);
+    }
+
+    @PostMapping("/{itemId}/as-text")
+    public Map<String, Object> asText(@PathVariable long itemId) {
+        outbox.sendAsText(itemId);
         return Db.map("saved", true);
     }
 

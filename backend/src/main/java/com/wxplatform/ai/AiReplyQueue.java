@@ -53,7 +53,11 @@ public class AiReplyQueue {
         if (kind != EventKind.LIVE) {
             return Reason.NOT_LIVE;
         }
-        if (message.messageType() != 1 || message.contentText() == null) {
+        // 引用卡片（49/57）的正文是发言人这次新写的文字，被引用的内容只作资料。
+        boolean text = message.messageType() == 1 || (message.messageType() == 49
+                && Integer.valueOf(57).equals(message.appSubtype())
+                && !db.parse(message.rawJson()).at("/quote/reply_text").asText("").isBlank());
+        if (!text || message.contentText() == null) {
             return Reason.NOT_TEXT;
         }
         AiSettings current = settings.current();

@@ -59,9 +59,9 @@ public class GroupAdminController {
     @GetMapping("/groups/candidates")
     public Map<String, Object> candidates() {
         return Db.map("discoveryEnabled", groupService.discoveryEnabled(), "items", db.rows(
-                "SELECT c.account_id, c.conversation_id, SUM(c.stored) AS message_count, "
-                        + "SUM(c.seen) AS seen_count, MAX(c.last_at) AS last_seen_at FROM ("
-                        + "SELECT account_id, conversation_id, COUNT(*) AS stored, 0 AS seen, "
+                "SELECT c.account_id, c.conversation_id, SUM(c.saved_total) AS message_count, "
+                        + "SUM(c.seen_total) AS seen_count, MAX(c.last_at) AS last_seen_at FROM ("
+                        + "SELECT account_id, conversation_id, COUNT(*) AS saved_total, 0 AS seen_total, "
                         + "MAX(message_time) AS last_at FROM wx_message "
                         + "WHERE conversation_id LIKE '%@chatroom' GROUP BY account_id, conversation_id "
                         + "UNION ALL SELECT account_id, conversation_id, 0, seen_count, last_seen_at "

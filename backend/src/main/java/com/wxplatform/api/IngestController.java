@@ -3,6 +3,7 @@ package com.wxplatform.api;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wxplatform.common.Db;
 import com.wxplatform.common.Secrets;
 import com.wxplatform.config.AppProperties;
 import com.wxplatform.media.AttachmentService;
@@ -78,6 +79,7 @@ public class IngestController {
     /**
      * Next approved message for the collector to send. The body is the exact
      * WeRC send-text request; 204 means nothing is waiting.
+     * 仅供旧采集端使用，领取不到引用回复。新采集端使用 POST /outbox/claim。
      */
     @GetMapping("/outbox/next")
     public ResponseEntity<?> nextOutbox(
@@ -87,7 +89,7 @@ public class IngestController {
         if (authError != null) {
             return authError;
         }
-        OutboxService.Delivery delivery = outbox.next(accountId);
+        OutboxService.Delivery delivery = outbox.claim(accountId, "legacy-collector", false);
         if (delivery == null) {
             return ResponseEntity.noContent().build();
         }
@@ -98,9 +100,28 @@ public class IngestController {
                 .body(delivery.requestBody());
     }
 
-    /** WeRC's unmodified answer; werc_status 0 means WeRC was unreachable. */
-    @PostMapping("/outbox/{itemId}/result")
-    public ResponseEntity<Map<String, Object>> outboxResult(
+    /** 领取一条发送任务和需要查询结果的任务。Body: {"account_id":"...","source_instance":"..."} */
+    @PostMapping("/outbox/claim")
+    public ResponseEntity<Map<String, Object>> claimOutbox(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestBody JsonNode body) {
+        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
+        if (authError != null) {
+            return authError;
+        }
+        String accountId = body.path("account_id").asText("");
+        OutboxService.Delivery send = outbox.claim(accountId,
+                "collector:" + instance(body.path("source_instance").asText(null)), true);
+        return ResponseEntity.ok(Db.map(
+                "send", send == null ? null : Db.map("id", send.id(), "lease_epoch", send.epoch(),
+                        "path", send.path(), "delivery_key", send.deliveryKey(), "body", send.requestBody()),
+                "checks", outbox.checks(accountId).stream().map(check -> Db.map("id", check.id(),
+                        "operation_id", check.operationId(), "reconcile", check.reconcile())).toList()));
+    }
+
+    /** 已提交任务的查询结果，body 是 WeRC 的原始答复。 */
+    @PostMapping("/outbox/{itemId}/check")
+    public ResponseEntity<Map<String, Object>> outboxCheck(
             @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
             @PathVariable long itemId,
             @RequestParam("account_id") String accountId,
@@ -110,7 +131,24 @@ public class IngestController {
         if (authError != null) {
             return authError;
         }
-        outbox.report(itemId, accountId, wercStatus, body);
+        outbox.reportCheck(itemId, accountId, wercStatus, body);
+        return ResponseEntity.ok(Map.of("recorded", true));
+    }
+
+    /** WeRC's unmodified answer; werc_status 0 means WeRC was unreachable. */
+    @PostMapping("/outbox/{itemId}/result")
+    public ResponseEntity<Map<String, Object>> outboxResult(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @PathVariable long itemId,
+            @RequestParam("account_id") String accountId,
+            @RequestParam("werc_status") int wercStatus,
+            @RequestParam(value = "lease_epoch", required = false) Integer leaseEpoch,
+            @RequestBody(required = false) String body) {
+        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
+        if (authError != null) {
+            return authError;
+        }
+        outbox.report(itemId, accountId, leaseEpoch, wercStatus, body);
         return ResponseEntity.ok(Map.of("recorded", true));
     }
 

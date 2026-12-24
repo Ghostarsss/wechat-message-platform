@@ -38,15 +38,15 @@ public class OutboxDeliveryWorker {
             return;
         }
         for (int i = 0; i < BATCH; i++) {
-            OutboxService.Delivery delivery = outbox.next(properties.getAccountId());
+            OutboxService.Delivery delivery = outbox.claim(properties.getAccountId(), "direct", true);
             if (delivery == null) {
                 return;
             }
             int status = 0;
             String body = "";
             try {
-                WercClient.SendReply reply =
-                        wercClient.sendText(delivery.deliveryKey(), delivery.requestBody()).block();
+                WercClient.SendReply reply = wercClient.send(
+                        delivery.path(), delivery.deliveryKey(), delivery.requestBody()).block();
                 if (reply != null) {
                     status = reply.status();
                     body = reply.body();
@@ -55,7 +55,25 @@ public class OutboxDeliveryWorker {
                 // Unreachable or timed out: retried later with the same key.
                 log.warn("outbox item {} could not reach WeRC: {}", delivery.id(), e.getMessage());
             }
-            outbox.report(delivery.id(), properties.getAccountId(), status, body);
+            outbox.report(delivery.id(), properties.getAccountId(), delivery.epoch(), status, body);
+        }
+    }
+
+    /** 查询已提交消息的后续状态，直到有明确结果或超过一天。 */
+    @Scheduled(initialDelayString = "${app.worker-initial-delay-ms:5000}", fixedDelay = 5000)
+    public void check() {
+        if (!isAvailable()) {
+            return;
+        }
+        for (OutboxService.Check check : outbox.checks(properties.getAccountId())) {
+            try {
+                WercClient.SendReply reply = wercClient.sendStatus(check.operationId(), check.reconcile()).block();
+                if (reply != null) {
+                    outbox.reportCheck(check.id(), properties.getAccountId(), reply.status(), reply.body());
+                }
+            } catch (RuntimeException e) {
+                log.warn("cannot check outbox item {}: {}", check.id(), e.getMessage());
+            }
         }
     }
 }

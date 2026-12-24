@@ -43,6 +43,14 @@ public final class TestMessages {
                 null);
     }
 
+    /** 引用卡片：replyText 是本次新写的文字，target 是被引用的上一条。 */
+    public static String quote(long position, String replyText, String targetId, String targetText) {
+        return row(position, 49, 57, "\"text\":\"\"", null,
+                "\"quote\":{\"reply_text\":\"" + replyText + "\",\"target\":{\"conversation\":\"group1@chatroom\","
+                        + "\"server_id\":\"" + targetId + "\",\"message_type\":1,\"text\":\"" + targetText
+                        + "\",\"preview\":null,\"author_id\":\"wxid_a\"}}");
+    }
+
     public static String unknownType(long position) {
         return row(position, 10002, null,
                 "\"text\":\"\",\"metadata\":\"<sysmsg/>\"", null, null);

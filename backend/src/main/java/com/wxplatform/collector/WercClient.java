@@ -23,8 +23,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thin client for the WeRC local HTTP API. The only sending endpoint used is
- * messages/send-text, for messages approved in the outbox.
+ * Thin client for the WeRC local HTTP API. Sending uses messages/send-text
+ * and messages/send/quote, only for messages approved in the outbox.
  *
  * Contract (WeRC docs/bot-client.md + contracts/openapi.json):
  * <ul>
@@ -255,20 +255,36 @@ public class WercClient {
     }
 
     /**
-     * Send one approved text. WeRC treats a repeated Idempotency-Key as the
+     * Send one approved text or quote. WeRC treats a repeated Idempotency-Key as the
      * same task and returns its state, so a retry never sends twice. HTTP
      * errors are returned, not thrown; only connection problems throw.
      */
-    public Mono<SendReply> sendText(String idempotencyKey, String requestBody) {
+    public Mono<SendReply> send(String path, String idempotencyKey, String requestBody) {
         return webClient.post()
-                .uri("/api/v1/messages/send-text")
+                .uri(path)
                 .header("Idempotency-Key", idempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(requestBody)
-                .exchangeToMono(response -> response.bodyToMono(String.class)
-                        .defaultIfEmpty("")
-                        .map(body -> new SendReply(response.statusCode().value(), body)))
+                .exchangeToMono(WercClient::toReply)
                 .timeout(Duration.ofSeconds(30));
+    }
+
+    /** 读取发送任务的状态。reconcile 让 WeRC 先向微信回查，用于结果未知的任务。 */
+    public Mono<SendReply> sendStatus(String operationId, boolean reconcile) {
+        Mono<SendReply> reply = reconcile
+                ? webClient.post().uri("/api/v1/outbox/{id}/reconcile", operationId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("account_id", properties.getAccountId()))
+                        .exchangeToMono(WercClient::toReply)
+                : webClient.get().uri(uri -> uri.path("/api/v1/outbox/{id}")
+                                .queryParam("account_id", properties.getAccountId()).build(operationId))
+                        .exchangeToMono(WercClient::toReply);
+        return reply.timeout(Duration.ofSeconds(30));
+    }
+
+    private static Mono<SendReply> toReply(ClientResponse response) {
+        return response.bodyToMono(String.class).defaultIfEmpty("")
+                .map(body -> new SendReply(response.statusCode().value(), body));
     }
 
     private static String maskAccount(String accountId) {
