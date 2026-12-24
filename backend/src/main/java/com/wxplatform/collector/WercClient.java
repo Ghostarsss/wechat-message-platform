@@ -1,6 +1,7 @@
 package com.wxplatform.collector;
 
 import com.wxplatform.config.WercProperties;
+import com.wxplatform.media.VoiceTranscriptionService;
 import org.springframework.core.ParameterizedTypeReference;
 import tools.jackson.databind.JsonNode;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -228,7 +229,7 @@ public class WercClient {
                     JsonNode models = status.path("models");
                     if (!status.path("available").asBoolean(false)
                             || !models.isArray() || models.isEmpty()) {
-                        return Mono.error(new IllegalStateException(
+                        return Mono.error(new VoiceTranscriptionService.AsrUnavailableException(
                                 "WeChatBot 离线语音识别不可用或尚未安装模型"));
                     }
                     String model = models.get(0).asString();

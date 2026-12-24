@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.wxplatform.common.Db;
-import com.wxplatform.common.Secrets;
-import com.wxplatform.config.AppProperties;
+import com.wxplatform.common.ApiException;
+import com.wxplatform.common.Inputs;
+import com.wxplatform.collector.CollectorService;
 import com.wxplatform.media.AttachmentService;
+import com.wxplatform.media.MediaJobService;
 import com.wxplatform.message.MessagePersistenceService;
 import com.wxplatform.message.MessageReceiver;
 import com.wxplatform.message.WxAttachment;
@@ -52,7 +54,9 @@ public class IngestController {
 
     private static final Logger log = LoggerFactory.getLogger(IngestController.class);
 
-    private final AppProperties appProperties;
+    private final CollectorService collectors;
+    private final MediaJobService media;
+    private final MessagePersistenceService persistence;
     private final MessageReceiver receiver;
     private final AttachmentService attachmentService;
     private final WxMessageMapper messageMapper;
@@ -60,14 +64,18 @@ public class IngestController {
     private final ObjectMapper objectMapper;
     private final OutboxService outbox;
 
-    public IngestController(AppProperties appProperties,
+    public IngestController(CollectorService collectors,
+                            MediaJobService media,
+                            MessagePersistenceService persistence,
                             MessageReceiver receiver,
                             AttachmentService attachmentService,
                             WxMessageMapper messageMapper,
                             WxAttachmentMapper attachmentMapper,
                             ObjectMapper objectMapper,
                             OutboxService outbox) {
-        this.appProperties = appProperties;
+        this.collectors = collectors;
+        this.media = media;
+        this.persistence = persistence;
         this.receiver = receiver;
         this.attachmentService = attachmentService;
         this.messageMapper = messageMapper;
@@ -85,10 +93,7 @@ public class IngestController {
     public ResponseEntity<?> nextOutbox(
             @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
             @RequestParam("account_id") String accountId) {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
+        CollectorService.Identity who = sender(ingestKey, accountId, null);
         OutboxService.Delivery delivery = outbox.claim(accountId, "legacy-collector", false);
         if (delivery == null) {
             return ResponseEntity.noContent().build();
@@ -105,13 +110,10 @@ public class IngestController {
     public ResponseEntity<Map<String, Object>> claimOutbox(
             @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
             @RequestBody JsonNode body) {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
-        String accountId = body.path("account_id").asString("");
-        OutboxService.Delivery send = outbox.claim(accountId,
-                "collector:" + instance(body.path("source_instance").asString(null)), true);
+        CollectorService.Identity who = sender(ingestKey, body.path("account_id").asString(""),
+                body.path("source_instance").asString(null));
+        String accountId = who.accountId();
+        OutboxService.Delivery send = outbox.claim(accountId, "collector:" + who.instance(), true);
         return ResponseEntity.ok(Db.map(
                 "send", send == null ? null : Db.map("id", send.id(), "lease_epoch", send.epoch(),
                         "path", send.path(), "delivery_key", send.deliveryKey(), "body", send.requestBody()),
@@ -127,10 +129,7 @@ public class IngestController {
             @RequestParam("account_id") String accountId,
             @RequestParam("werc_status") int wercStatus,
             @RequestBody(required = false) String body) {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
+        sender(ingestKey, accountId, null);
         outbox.reportCheck(itemId, accountId, wercStatus, body);
         return ResponseEntity.ok(Map.of("recorded", true));
     }
@@ -144,10 +143,7 @@ public class IngestController {
             @RequestParam("werc_status") int wercStatus,
             @RequestParam(value = "lease_epoch", required = false) Integer leaseEpoch,
             @RequestBody(required = false) String body) {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
+        sender(ingestKey, accountId, null);
         outbox.report(itemId, accountId, leaseEpoch, wercStatus, body);
         return ResponseEntity.ok(Map.of("recorded", true));
     }
@@ -162,20 +158,17 @@ public class IngestController {
     public ResponseEntity<Map<String, Object>> ingestMessage(
             @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
             @RequestBody JsonNode body) throws IOException {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
+        CollectorService.Identity who = collectors.require(ingestKey, body.path("account_id").asString(null),
+                body.path("source_instance").asString(null));
         JsonNode event = body.path("event");
         if (!event.isObject()) {
             return ResponseEntity.badRequest()
                     .body(Map.of("code", "BAD_REQUEST", "message", "event object is required"));
         }
-        String accountId = body.path("account_id").asString(null);
         Long position = body.hasNonNull("position") ? body.get("position").asLong() : null;
         String rawJson = objectMapper.writeValueAsString(event);
-        MessagePersistenceService.SaveResult result = receiver.receive(rawJson, position, accountId,
-                instance(body.path("source_instance").asString(null)), receivedAt(body));
+        MessagePersistenceService.SaveResult result = receiver.receive(rawJson, position, who.accountId(),
+                who.instance(), receivedAt(body));
         return ResponseEntity.ok(Map.of(
                 "outcome", result.outcome().name(),
                 "reason", result.reason() == null ? "" : result.reason(),
@@ -197,16 +190,13 @@ public class IngestController {
             @RequestParam("media_kind") String mediaKind,
             @RequestParam(value = "source_instance", required = false) String sourceInstance,
             @RequestParam("file") MultipartFile file) throws IOException {
-        ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
-        if (authError != null) {
-            return authError;
-        }
+        CollectorService.Identity who = collectors.require(ingestKey, accountId, sourceInstance);
         if (!mediaKind.equals("IMAGE") && !mediaKind.equals("FILE")
-                && !mediaKind.equals("VIDEO")) {
+                && !mediaKind.equals("VIDEO") && !mediaKind.equals("VOICE")) {
             return ResponseEntity.badRequest()
                     .body(Map.of("code", "BAD_REQUEST", "message", "unsupported media_kind"));
         }
-        WxMessage message = messageMapper.selectBySource(accountId, instance(sourceInstance), position);
+        WxMessage message = messageMapper.selectBySource(who.accountId(), who.instance(), position);
         if (message == null) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "code", "MESSAGE_NOT_FOUND",
@@ -233,38 +223,15 @@ public class IngestController {
             return ResponseEntity.ok(Map.of("stored", true, "duplicate", true,
                     "attachmentId", attachment.getId()));
         }
-        AttachmentService.StoredFile stored = attachmentService.storeUpload(
-                attachment, file.getOriginalFilename(), file.getContentType(),
-                file.getInputStream());
-        attachment.setOriginalName(stored.originalName());
-        attachment.setExtension(stored.extension());
-        attachment.setSizeBytes(stored.sizeBytes());
-        attachment.setContentType(stored.contentType());
-        attachment.setStoragePath(stored.relativePath());
-        attachment.setSha256(stored.sha256());
-        attachment.setStatus("SUCCESS");
-        attachment.setLastError(null);
-        attachment.setNextRetryAt(null);
-        attachment.setUpdatedAt(LocalDateTime.now());
-        if (attachmentMapper.updateById(attachment) == 0) {
-            attachmentService.discard(stored);
+        if (!attachmentService.receive(attachment, file.getOriginalFilename(), file.getContentType(),
+                file.getInputStream())) {
             return ResponseEntity.ok(Map.of("stored", false, "duplicate", false,
                     "attachmentId", attachment.getId()));
         }
         log.info("attachment received via collector id={} kind={} position={} bytes={}",
-                attachment.getId(), mediaKind, position, stored.sizeBytes());
+                attachment.getId(), mediaKind, position, attachment.getSizeBytes());
         return ResponseEntity.ok(Map.of("stored", true, "duplicate", false,
                 "attachmentId", attachment.getId()));
-    }
-
-    private static String instance(String value) {
-        if (value == null || value.isBlank()) {
-            return MessagePersistenceService.DEFAULT_INSTANCE;
-        }
-        if (!value.matches("[A-Za-z0-9_-]{1,64}")) {
-            throw new IllegalArgumentException("invalid source_instance");
-        }
-        return value;
     }
 
     /** 旧采集端不带时间，按服务器收到的时间计算。 */
@@ -277,17 +244,82 @@ public class IngestController {
         }
     }
 
-    private ResponseEntity<Map<String, Object>> checkKey(String provided) {
-        String expected = appProperties.getIngestKey();
-        if (expected == null || expected.isBlank()) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
-                    "code", "INGEST_DISABLED",
-                    "message", "app.ingest-key (APP_INGEST_KEY) is not configured"));
+    private CollectorService.Identity sender(String key, String accountId, String instance) {
+        CollectorService.Identity who = collectors.require(key, accountId, instance);
+        if (!who.canSend()) {
+            throw new ApiException(403, "SEND_NOT_ALLOWED", "这个采集端没有发送权限");
         }
-        if (!Secrets.matches(expected, provided)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                    "code", "UNAUTHORIZED", "message", "missing or invalid X-Ingest-Key"));
+        return who;
+    }
+
+    /** 用一次性绑定码换取凭据。Body: {"code":"..."} */
+    @PostMapping("/bind")
+    public Map<String, Object> bind(@RequestBody JsonNode body) {
+        return collectors.bind(Inputs.text(body, "code", "绑定码", 64));
+    }
+
+    /** 采集范围和能力。 */
+    @GetMapping("/config")
+    public Map<String, Object> config(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestParam(value = "account_id", required = false) String accountId) {
+        return collectors.config(collectors.require(ingestKey, accountId, null));
+    }
+
+    @PostMapping("/heartbeat")
+    public Map<String, Object> heartbeat(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestBody JsonNode body) {
+        return collectors.heartbeat(collectors.require(ingestKey, body.path("account_id").asString(null), null), body);
+    }
+
+    /** 采集端无法解析、因而无法确认范围的消息。只登记位置，不上传内容。 */
+    @PostMapping("/quarantine")
+    public Map<String, Object> quarantine(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestBody JsonNode body) {
+        CollectorService.Identity who = collectors.require(ingestKey, body.path("account_id").asString(null), null);
+        persistence.quarantine(who.accountId(), who.instance(), Inputs.id(body.path("position"), "位置"),
+                null, "PARSE_FAILED", "采集端无法解析这条消息，内容没有上传", null);
+        return Map.of("recorded", true);
+    }
+
+    /** 领取一项附件任务，没有时返回 204。 */
+    @PostMapping("/media/claim")
+    public ResponseEntity<Map<String, Object>> claimMedia(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @RequestBody JsonNode body) {
+        CollectorService.Identity who = collectors.require(ingestKey, body.path("account_id").asString(null), null);
+        Map<String, Object> job = media.claim(who.accountId(), who.instance(), "collector:" + who.instance());
+        return job == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(job);
+    }
+
+    @PostMapping("/media/{id}/content")
+    public Map<String, Object> mediaContent(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @PathVariable long id,
+            @RequestParam("account_id") String accountId,
+            @RequestParam("lease_epoch") long epoch,
+            @RequestParam("file") MultipartFile file) throws IOException {
+        CollectorService.Identity who = collectors.require(ingestKey, accountId, null);
+        return Map.of("stored", media.store(id, who.accountId(), epoch, file.getOriginalFilename(),
+                file.getContentType(), file.getInputStream()));
+    }
+
+    /** Body: {"account_id","lease_epoch","transcript"} 或 {"account_id","lease_epoch","error","permanent"} */
+    @PostMapping("/media/{id}/result")
+    public Map<String, Object> mediaResult(
+            @RequestHeader(value = "X-Ingest-Key", required = false) String ingestKey,
+            @PathVariable long id,
+            @RequestBody JsonNode body) {
+        CollectorService.Identity who = collectors.require(ingestKey, body.path("account_id").asString(null), null);
+        long epoch = Inputs.id(body.path("lease_epoch"), "领取编号");
+        if (body.has("transcript")) {
+            media.transcript(id, who.accountId(), epoch, body.path("transcript").asString(""));
+        } else {
+            media.fail(id, who.accountId(), epoch, body.path("error").asString("未说明原因"),
+                    body.path("permanent").asBoolean(false));
         }
-        return null;
+        return Map.of("recorded", true);
     }
 }

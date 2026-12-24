@@ -150,18 +150,7 @@ public class AttachmentService {
             if (stored == null) {
                 throw new IllegalStateException("empty media response");
             }
-            attachment.setOriginalName(stored.originalName());
-            attachment.setExtension(stored.extension());
-            attachment.setSizeBytes(stored.sizeBytes());
-            attachment.setContentType(stored.contentType());
-            attachment.setStoragePath(stored.relativePath());
-            attachment.setSha256(stored.sha256());
-            attachment.setStatus("SUCCESS");
-            attachment.setLastError(null);
-            attachment.setNextRetryAt(null);
-            attachment.setUpdatedAt(LocalDateTime.now());
-            if (attachmentMapper.updateById(attachment) == 0) {
-                discard(stored);
+            if (!save(attachment, stored)) {
                 return false;
             }
             log.info("attachment stored id={} kind={} position={} bytes={}",
@@ -177,15 +166,47 @@ public class AttachmentService {
         }
     }
 
+    /** 记录文件信息。语音同时排队转写。消息已被删除时丢弃文件并返回 false。 */
+    boolean save(WxAttachment attachment, StoredFile stored) {
+        attachment.setOriginalName(stored.originalName());
+        attachment.setExtension(stored.extension());
+        attachment.setSizeBytes(stored.sizeBytes());
+        attachment.setContentType(stored.contentType());
+        attachment.setStoragePath(stored.relativePath());
+        attachment.setSha256(stored.sha256());
+        attachment.setStatus("SUCCESS");
+        if ("VOICE".equals(attachment.getMediaKind())) {
+            attachment.setTranscriptStatus("PENDING");
+        }
+        attachment.setLastError(null);
+        attachment.setNextRetryAt(null);
+        attachment.setUpdatedAt(LocalDateTime.now());
+        if (attachmentMapper.updateById(attachment) == 0) {
+            discard(stored);
+            return false;
+        }
+        return true;
+    }
+
+    /** 采集端上传。已保存过的文件不重复写入。 */
+    public boolean receive(WxAttachment attachment, String name, String contentType, InputStream body) {
+        return save(attachment, storeUpload(attachment, name, contentType, body));
+    }
+
     private void recordFailure(WxAttachment attachment, RuntimeException e) {
-        boolean nonRetryable = e instanceof WercApiException api && !api.isRetryable();
+        recordFailure(attachment, e.getMessage() == null ? e.toString() : e.getMessage(),
+                e instanceof WercApiException api && !api.isRetryable());
+    }
+
+    void recordFailure(WxAttachment attachment, String message, boolean nonRetryable) {
         int retries = (attachment.getRetryCount() == null ? 0 : attachment.getRetryCount()) + 1;
         attachment.setRetryCount(retries);
         attachment.setStatus(nonRetryable ? "UNSUPPORTED" : "FAILED");
-        String message = e.getMessage() == null ? e.toString() : e.getMessage();
         attachment.setLastError(message.length() > 1000 ? message.substring(0, 1000) : message);
         if (!nonRetryable && retries < wercProperties.getMedia().getMaxRetries()) {
-            long delaySeconds = Math.min(3600L, 30L << Math.min(retries, 7));
+            // A new voice becomes readable a few seconds after its message.
+            long delaySeconds = "VOICE".equals(attachment.getMediaKind()) && retries <= FAST_VOICE_RETRIES
+                    ? 3L * retries : Math.min(3600L, 30L << Math.min(retries, 7));
             attachment.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
         } else {
             attachment.setNextRetryAt(null);
@@ -318,6 +339,13 @@ public class AttachmentService {
         WxAttachment attachment = attachmentMapper.selectById(attachmentId);
         if (attachment == null) {
             throw new IllegalArgumentException("attachment not found");
+        }
+        if ("SUCCESS".equals(attachment.getStatus())) {
+            // 文件已经保存，语音可以单独重新转写。
+            if ("VOICE".equals(attachment.getMediaKind()) && !"DONE".equals(attachment.getTranscriptStatus())) {
+                voiceTranscriptionService.restart(attachment.getMessageId(), attachment.getPosition());
+            }
+            return;
         }
         attachment.setStatus("PENDING");
         attachment.setRetryCount(0);
