@@ -224,3 +224,19 @@ CREATE TABLE IF NOT EXISTS wx_ai_reply_job (
     CONSTRAINT fk_reply_job_message FOREIGN KEY (message_id) REFERENCES wx_message (id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'AI replies to generate';
+
+CREATE TABLE IF NOT EXISTS wx_report (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    report_type   VARCHAR(16)  NOT NULL COMMENT 'daily / weekly',
+    group_id      BIGINT       NOT NULL,
+    period_start  DATETIME     NOT NULL,
+    period_end    DATETIME     NOT NULL,
+    status        VARCHAR(32)  NOT NULL COMMENT 'generated / no_messages / failed',
+    body          MEDIUMTEXT   NULL,
+    error_message VARCHAR(512) NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_type_group_end (report_type, group_id, period_end),
+    CONSTRAINT fk_report_group FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'AI generated daily and weekly reports';

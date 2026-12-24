@@ -138,3 +138,16 @@ CREATE TABLE IF NOT EXISTS wx_ai_reply_job (
     updated_at DATETIME NOT NULL,
     FOREIGN KEY (message_id) REFERENCES wx_message (id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS wx_report (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    report_type VARCHAR(16) NOT NULL,
+    group_id BIGINT NOT NULL,
+    period_start DATETIME NOT NULL,
+    period_end DATETIME NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    body TEXT,
+    error_message VARCHAR(512),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (report_type, group_id, period_end),
+    FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE
+);
