@@ -1,0 +1,15 @@
+'use strict';
+Admin.addTab({
+  id: 'audit', title: '操作记录',
+  async render() {
+    const {h, api, panel, table, time} = Admin;
+    const names = {
+      group_registered: '登记群聊', group_collection_changed: '修改采集开关'
+    };
+    const rows = await api('/api/admin/audit');
+    return panel('操作记录', '最近 100 条管理操作和后台任务记录。',
+      table(['时间', '操作', '操作人', '详情'], rows.map(r => [
+        time(r.createdAt), names[r.eventType] || r.eventType, r.actor,
+        h('span', {class: 'meta'}, JSON.stringify(r.details))]), '还没有记录。'));
+  }
+});

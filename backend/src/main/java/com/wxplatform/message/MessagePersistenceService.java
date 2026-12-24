@@ -1,5 +1,6 @@
 package com.wxplatform.message;
 
+import com.wxplatform.group.GroupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -29,15 +30,19 @@ public class MessagePersistenceService {
     private final WxMessageMapper messageMapper;
     private final WxCursorMapper cursorMapper;
     private final WxAttachmentMapper attachmentMapper;
+    private final GroupService groupService;
 
     public MessagePersistenceService(WxMessageMapper messageMapper,
                                      WxCursorMapper cursorMapper,
-                                     WxAttachmentMapper attachmentMapper) {
+                                     WxAttachmentMapper attachmentMapper,
+                                     GroupService groupService) {
         this.messageMapper = messageMapper;
         this.cursorMapper = cursorMapper;
         this.attachmentMapper = attachmentMapper;
+        this.groupService = groupService;
     }
 
+    /** messageId is null when the group is paused or the message was purged. */
     public record SaveResult(boolean inserted, Long messageId, Long attachmentId) {
     }
 
@@ -48,6 +53,12 @@ public class MessagePersistenceService {
         boolean inserted = false;
         Long messageId = existingId;
         Long attachmentId = null;
+
+        if (existingId == null && !groupService.accepts(
+                parsed.accountId(), parsed.conversationId(), parsed.position())) {
+            advanceCursor(parsed.accountId(), parsed.position());
+            return new SaveResult(false, null, null);
+        }
 
         if (existingId == null) {
             WxMessage entity = new WxMessage();

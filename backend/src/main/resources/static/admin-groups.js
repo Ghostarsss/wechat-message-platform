@@ -1,0 +1,66 @@
+'use strict';
+Admin.addTab({
+  id: 'groups', title: '群与项目',
+  async render() {
+    const {h, api, run, field, checklist, form, panel, table, time, tag, button} = Admin;
+    const [groups, candidates, projects] = await Promise.all([
+      api('/api/admin/groups'), api('/api/admin/groups/candidates'), api('/api/admin/projects')]);
+    const projectOptions = projects.map(p => ({value: p.id, label: p.name + '（' + p.code + '）'}));
+
+    const code = h('input', {required: true, maxLength: 80, placeholder: 'YARD-2026-01'});
+    const name = h('input', {required: true, maxLength: 160});
+    const projectForm = form('创建项目', [field('项目代号', code), field('项目名称', name)],
+      () => api('/api/admin/projects', 'POST', {code: code.value, name: name.value}), '项目已创建');
+
+    const account = h('input', {required: true, maxLength: 128, value: candidates[0]?.accountId || groups[0]?.accountId || ''});
+    const conversation = h('input', {required: true, maxLength: 191, placeholder: 'xxx@chatroom'});
+    const groupName = h('input', {required: true, maxLength: 255});
+    const days = h('input', {type: 'number', min: 1, max: 3650});
+    const linked = checklist(projectOptions);
+    const groupForm = form('登记群聊', [
+      field('WeRC 账号 ID', account), field('群 ID', conversation), field('群名称', groupName),
+      field('保留天数', days, '留空表示永久保留。填写后，超过天数的消息和附件会被自动删除。'),
+      h('div', {class: 'wide'}, h('p', {class: 'hint'}, '关联项目'), linked.node)
+    ], () => api('/api/admin/groups', 'POST', {
+      accountId: account.value, conversationId: conversation.value, displayName: groupName.value,
+      retentionDays: days.value ? Number(days.value) : null, projectIds: linked.ids()
+    }), '群聊已登记');
+
+    const candidateTable = table(['群 ID', '已采集消息', '最近消息', ''], candidates.map(c => [
+      c.conversationId, String(c.messageCount), time(c.lastMessageTime), button('填入登记表单', () => {
+        account.value = c.accountId;
+        conversation.value = c.conversationId;
+        groupName.focus();
+      })]), '已采集的群都已登记。');
+
+    const items = groups.map(g => {
+      const picked = checklist(projectOptions, g.projects.map(p => p.id));
+      const rename = h('input', {value: g.displayName, maxLength: 255, 'aria-label': '群名称'});
+      return h('div', {class: 'item'},
+        h('div', {class: 'item-head'},
+          h('div', {}, h('h3', {}, g.displayName), h('div', {class: 'meta'}, g.conversationId + ' · 账号 ' + g.accountId)),
+          tag(g.collectionEnabled ? '采集中' : '已暂停', g.collectionEnabled ? 'ok' : 'warn')),
+        h('details', {},
+          h('summary', {}, '项目：' + (g.projects.map(p => p.name).join('、') || '未关联') + ' · 修改'),
+          h('div', {class: 'form'}, field('群名称', rename), h('div', {class: 'wide'}, picked.node)),
+          h('div', {class: 'actions'},
+            button('保存名称', e => run(() => api('/api/admin/groups/' + g.id, 'PUT', {displayName: rename.value}), '群名称已保存', e.target)),
+            button('保存项目', e => run(() => api('/api/admin/groups/' + g.id + '/projects', 'PUT', {projectIds: picked.ids()}), '关联项目已保存', e.target)))),
+        h('div', {class: 'actions'}, button(g.collectionEnabled ? '暂停采集' : '恢复采集', e => {
+          if (g.collectionEnabled && !confirm('暂停后，这个群的新消息不会保存，恢复后也不会补回。确定暂停？')) return;
+          run(() => api('/api/admin/groups/' + g.id + '/enabled', 'PUT', {enabled: !g.collectionEnabled}),
+            g.collectionEnabled ? '已暂停采集' : '已恢复采集', e.target);
+        })));
+    });
+
+    return [
+      panel('已登记群聊', '未登记的群仍会照常采集。登记后可以关联项目、暂停采集和设置其他规则。',
+        items.length ? items : h('p', {class: 'empty'}, '还没有登记群聊。')),
+      panel('待登记的群', '从已采集消息中找到的群。', candidateTable),
+      panel('登记群聊', null, groupForm),
+      panel('项目', '一个群可以关联多个项目，一个项目也可以跨多个群。',
+        table(['代号', '名称', '关联群', '已归类消息'], projects.map(p => [p.code, p.name, String(p.groupCount), String(p.messageCount)]), '还没有项目。')),
+      panel('新增项目', null, projectForm)
+    ];
+  }
+});

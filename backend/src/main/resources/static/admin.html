@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理后台 · 微信群消息平台</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div><h1>管理后台</h1><p>群与项目、成员身份等业务设置</p></div>
+    <div class="actions"><a class="btn" href="index.html">返回消息总览</a><button class="btn primary" id="tokenBtn">API Token</button></div>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="管理功能"></nav>
+  <div class="notice" id="notice" role="status" hidden></div>
+  <main id="view"></main>
+</div>
+<script src="admin.js"></script>
+<script src="admin-groups.js"></script>
+<script src="admin-members.js"></script>
+<script src="admin-audit.js"></script>
+<script>Admin.start();</script>
+</body>
+</html>

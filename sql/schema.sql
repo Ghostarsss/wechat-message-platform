@@ -83,3 +83,97 @@ CREATE TABLE IF NOT EXISTS wx_attachment (
     CONSTRAINT fk_attachment_message FOREIGN KEY (message_id) REFERENCES wx_message (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'attachment metadata (bodies on local disk)';
+
+-- ---------------------------------------------------------------------------
+-- Registered groups. Conversations that are not registered are still
+-- collected; registering a group adds its name, projects and policies.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS wx_group (
+    id                    BIGINT       NOT NULL AUTO_INCREMENT,
+    account_id            VARCHAR(128) NOT NULL COMMENT 'WeRC account_id',
+    conversation_id       VARCHAR(191) NOT NULL COMMENT 'exact group id, xxx@chatroom',
+    display_name          VARCHAR(255) NOT NULL,
+    collection_enabled    TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '0 = do not store new messages, reply or send',
+    retention_days        INT          NULL COMMENT 'delete messages older than this, NULL = keep forever',
+    purge_before_position BIGINT       NOT NULL DEFAULT 0 COMMENT 'messages at or before this position were purged and are not stored again',
+    created_at            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_account_conversation (account_id, conversation_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'registered WeChat groups';
+
+CREATE TABLE IF NOT EXISTS wx_project (
+    id         BIGINT       NOT NULL AUTO_INCREMENT,
+    code       VARCHAR(80)  NOT NULL,
+    name       VARCHAR(160) NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_code (code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'projects';
+
+CREATE TABLE IF NOT EXISTS wx_group_project (
+    group_id   BIGINT NOT NULL,
+    project_id BIGINT NOT NULL,
+    PRIMARY KEY (group_id, project_id),
+    CONSTRAINT fk_group_project_group FOREIGN KEY (group_id) REFERENCES wx_group (id) ON DELETE CASCADE,
+    CONSTRAINT fk_group_project_project FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'many-to-many links between groups and projects';
+
+CREATE TABLE IF NOT EXISTS wx_member (
+    id           BIGINT       NOT NULL AUTO_INCREMENT,
+    account_id   VARCHAR(128) NOT NULL COMMENT 'WeRC account_id that observed the member',
+    wechat_id    VARCHAR(191) NOT NULL COMMENT 'verified author.id, never a nickname',
+    display_name VARCHAR(255) NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_account_wechat (account_id, wechat_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'group members';
+
+CREATE TABLE IF NOT EXISTS wx_project_role (
+    id          BIGINT       NOT NULL AUTO_INCREMENT,
+    project_id  BIGINT       NOT NULL,
+    member_id   BIGINT       NOT NULL,
+    role_code   VARCHAR(32)  NOT NULL COMMENT 'customer / supervisor / manager ...',
+    valid_from  DATETIME     NULL,
+    valid_until DATETIME     NULL,
+    assigned_by VARCHAR(128) NOT NULL,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_project_member (project_id, member_id, role_code),
+    CONSTRAINT fk_role_project FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE CASCADE,
+    CONSTRAINT fk_role_member FOREIGN KEY (member_id) REFERENCES wx_member (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'member roles per project with validity periods';
+
+CREATE TABLE IF NOT EXISTS wx_message_project (
+    message_id  BIGINT       NOT NULL,
+    project_id  BIGINT       NOT NULL,
+    assigned_by VARCHAR(128) NOT NULL,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (message_id, project_id),
+    CONSTRAINT fk_message_project_message FOREIGN KEY (message_id) REFERENCES wx_message (id) ON DELETE CASCADE,
+    CONSTRAINT fk_message_project_project FOREIGN KEY (project_id) REFERENCES wx_project (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'messages classified to projects';
+
+-- Admin-editable settings (AI, reports, WeRC event cursor) as JSON text.
+CREATE TABLE IF NOT EXISTS wx_setting (
+    setting_key  VARCHAR(128) NOT NULL,
+    setting_json MEDIUMTEXT   NOT NULL,
+    updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (setting_key)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'application settings';
+
+CREATE TABLE IF NOT EXISTS wx_audit_event (
+    id           BIGINT       NOT NULL AUTO_INCREMENT,
+    event_type   VARCHAR(128) NOT NULL,
+    actor        VARCHAR(128) NOT NULL,
+    details_json MEDIUMTEXT   NOT NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'admin and worker audit trail';

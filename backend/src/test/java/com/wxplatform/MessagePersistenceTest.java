@@ -35,6 +35,8 @@ class MessagePersistenceTest {
     JdbcTemplate jdbc;
     @Autowired
     com.wxplatform.message.WxCursorMapper cursorMapper;
+    @Autowired
+    com.wxplatform.group.GroupService groupService;
 
     @BeforeEach
     void clean() {
@@ -102,7 +104,7 @@ class MessagePersistenceTest {
         persistence.save(parser.parse(TestMessages.text(208, "b"), null, null));
         // A fresh service instance (simulating restart) sees the same cursor.
         MessagePersistenceService restarted = new MessagePersistenceService(
-                messageMapper, cursorMapper, attachmentMapper);
+                messageMapper, cursorMapper, attachmentMapper, groupService);
         assertEquals(208, restarted.currentCursor("acct_test", 0));
         assertEquals(0, restarted.currentCursor("never_seen_account", 0));
     }

@@ -73,7 +73,8 @@ public class MessageQueryController {
 
     /**
      * Paged message query. Filters: conversationId, senderId, messageType,
-     * keyword (content_text LIKE), from/to on message_time.
+     * keyword (content_text LIKE), projectId (classified messages),
+     * from/to on message_time.
      * List rows omit raw_json to keep responses small; use detail for raw.
      */
     @GetMapping("/messages")
@@ -84,6 +85,7 @@ public class MessageQueryController {
             @RequestParam(required = false) String senderId,
             @RequestParam(required = false) Integer messageType,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long projectId,
             @RequestParam(required = false)
             @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime from,
             @RequestParam(required = false)
@@ -99,6 +101,8 @@ public class MessageQueryController {
                 .eq(notBlank(senderId), WxMessage::getSenderId, senderId)
                 .eq(messageType != null, WxMessage::getMessageType, messageType)
                 .like(notBlank(keyword), WxMessage::getContentText, keyword)
+                .apply(projectId != null, "EXISTS (SELECT 1 FROM wx_message_project mp "
+                        + "WHERE mp.message_id = wx_message.id AND mp.project_id = {0})", projectId)
                 .ge(from != null, WxMessage::getMessageTime, from)
                 .le(to != null, WxMessage::getMessageTime, to)
                 .orderByDesc(WxMessage::getMessageTime)

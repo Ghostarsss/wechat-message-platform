@@ -91,7 +91,7 @@ public class IngestController {
         MessagePersistenceService.SaveResult result = persistence.save(parsed);
         return ResponseEntity.ok(Map.of(
                 "inserted", result.inserted(),
-                "messageId", result.messageId(),
+                "messageId", result.messageId() == null ? -1 : result.messageId(),
                 "position", parsed.position(),
                 "attachmentId", result.attachmentId() == null ? -1 : result.attachmentId()));
     }

@@ -7,9 +7,9 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Phase 1: collect WeChat group messages from WeRC (SSE / polling / collector
- * push) and persist them, with attachments, into MySQL + local disk.
- * No sending, no auto-reply, no AI in this phase.
+ * Collects WeChat group messages from WeRC (SSE / polling / collector push),
+ * persists them with attachments into MySQL + local disk, and provides the
+ * admin features built on that archive.
  */
 @SpringBootApplication
 @EnableScheduling

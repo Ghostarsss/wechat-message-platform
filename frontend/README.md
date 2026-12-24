@@ -10,4 +10,6 @@
 - 顶部显示采集状态（连接状态、已持久化 position、最近错误）
 
 如果设置了 `APP_API_TOKEN`，点页面上的「设置 API Token」填入。
+管理后台页面是 `admin.html`，每个标签页对应一个 `admin-*.js` 文件，说明见 `docs/admin.md`。
+
 后续阶段做 Vue 前端时直接对接 `/api/messages` 等接口即可。

@@ -42,6 +42,15 @@ public class ApiAuthFilter extends OncePerRequestFilter {
                 && !path.equals("/api/health");
         String token = properties.getApiToken();
         if (protectedPath && (token == null || token.isBlank())) {
+            // Reading stays open for localhost use. Changing settings, reviewing
+            // messages to send and deleting archives always need a token.
+            if (path.startsWith("/api/admin/") && !"GET".equals(request.getMethod())) {
+                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"code\":\"API_TOKEN_REQUIRED\","
+                        + "\"message\":\"请先在服务端设置 APP_API_TOKEN，再使用管理功能\"}");
+                return;
+            }
             if (!warned) {
                 warned = true;
                 log.warn("app.api-token is empty: query APIs are unauthenticated. "
