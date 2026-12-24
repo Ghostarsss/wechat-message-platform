@@ -184,7 +184,7 @@ public class ReportService {
                     AiSettings settings = aiSettings.current();
                     body = aiClient.complete(settings, SYSTEM, "请生成" + (type.equals("daily") ? "日报" : "周报")
                             + "。\n群聊：" + group.get("displayName") + "\n时间范围：" + from + " 至 " + until
-                            + "\n群聊记录（从旧到新）：\n" + records, Duration.ofMinutes(3));
+                            + claims(groupId, from, until) + "\n群聊记录（从旧到新）：\n" + records, Duration.ofMinutes(3));
                     status = "generated";
                     generated++;
                 } catch (ApiException e) {
@@ -199,6 +199,20 @@ public class ReportService {
         }
         db.audit("report_generated", actor, Db.map("type", type, "periodEnd", until.toString(),
                 "generated", generated, "noMessages", empty, "failed", failed));
+    }
+
+    /** 群所属项目在统计期结束时有效的已确认结论，让报告与项目结论保持一致。 */
+    private String claims(long groupId, LocalDateTime from, LocalDateTime until) {
+        List<Map<String, Object>> claims = db.rows("SELECT c.fact, c.confirmed_at FROM wiki_claim c "
+                + "JOIN wx_group_project gp ON gp.project_id = c.project_id WHERE gp.group_id = ? AND c.status = 'CONFIRMED' "
+                + "AND (c.valid_from IS NULL OR c.valid_from <= ?) AND (c.valid_until IS NULL OR c.valid_until > ?) "
+                + "ORDER BY c.confirmed_at DESC LIMIT 50", groupId, until, until);
+        StringBuilder text = new StringBuilder();
+        for (Map<String, Object> claim : claims) {
+            boolean fresh = !((LocalDateTime) claim.get("confirmedAt")).isBefore(from);
+            text.append("- ").append(claim.get("fact")).append(fresh ? "（本期确认）" : "").append('\n');
+        }
+        return text.isEmpty() ? "" : "\n已确认的项目结论：\n" + text;
     }
 
     /** The latest messages of the period that fit into one model request. */

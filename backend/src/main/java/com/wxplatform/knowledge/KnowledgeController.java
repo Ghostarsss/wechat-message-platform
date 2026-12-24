@@ -57,9 +57,11 @@ public class KnowledgeController {
     private final AiSettingsService aiSettings;
     private final AiClient ai;
     private final Db db;
+    private final DeepSearch deepSearch;
 
     public KnowledgeController(KnowledgeService knowledge, RetrievalService retrieval, SourceReader sources,
-                               AttachmentService storage, AiSettingsService aiSettings, AiClient ai, Db db) {
+                               AttachmentService storage, AiSettingsService aiSettings, AiClient ai, Db db,
+                               DeepSearch deepSearch) {
         this.knowledge = knowledge;
         this.retrieval = retrieval;
         this.sources = sources;
@@ -67,6 +69,7 @@ public class KnowledgeController {
         this.aiSettings = aiSettings;
         this.ai = ai;
         this.db = db;
+        this.deepSearch = deepSearch;
     }
 
     @GetMapping("/documents")
@@ -159,6 +162,12 @@ public class KnowledgeController {
             answer = ai.complete(aiSettings.current(), SYSTEM, prompt + "问题：" + query, Duration.ofSeconds(90));
         }
         return Db.map("items", found, "answer", answer);
+    }
+
+    /** 多步查找，最多 5 次操作、60 秒。Body: {"query"} */
+    @PostMapping("/deep")
+    public Map<String, Object> deep(@RequestBody JsonNode body) {
+        return deepSearch.run(Inputs.text(body, "query", "问题", 1000));
     }
 
     @GetMapping("/evidence/{kind}/{id}")

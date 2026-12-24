@@ -128,6 +128,20 @@
       const answer = checkbox('让 AI 根据找到的内容回答', false);
       const output = h('div', {});
       const submit = h('button', {class: 'btn primary', type: 'submit'}, '查找');
+      const deep = button('深入查找', async () => {
+        if (!query.reportValidity()) return;
+        deep.disabled = true;
+        notice('正在逐步查找，最长 60 秒…');
+        try {
+          const data = await api('/api/admin/knowledge/deep', 'POST', {query: query.value});
+          notice('');
+          output.replaceChildren(...[h('div', {class: 'item'}, h('h3', {}, 'AI 回答'), h('p', {class: 'body-text'}, data.answer || data.note),
+            h('details', {}, h('summary', {}, '查找过程（' + data.steps.length + ' 步）'),
+              data.steps.map(s => h('div', {class: 'meta'}, ({search: '查找', context: '查看上下文', compare: '比较版本'}[s.action] || s.action) + ' ' + s.input + '：' + s.outcome)))),
+            ...data.items.map(card)]);
+        } catch (error) { notice(error.message, true); }
+        deep.disabled = false;
+      });
       const card = (e, i) => {
         const more = h('div', {});
         return h('div', {class: 'item'}, h('div', {class: 'meta'}, (i + 1) + '. ' + kinds[e.kind] + ' · ' + e.title + ' · ' + time(e.at)),
@@ -151,7 +165,7 @@
         } catch (error) { notice(error.message, true); }
         submit.disabled = false;
       }}, field('要找什么', query, null, true), field('范围', group), field('从', from), field('到', until), answer.node,
-        h('div', {class: 'actions wide'}, submit));
+        h('div', {class: 'actions wide'}, submit, deep), h('p', {class: 'hint wide'}, '“深入查找”由 AI 分步查找全部内容，适合“为什么改了”这类问题，最多 5 步，费用较高。'));
       return [panel('查找与提问', '在群聊原话、历史记录和资料中查找。编号按完整内容匹配，D12 不会找到 D120。', node), panel('结果', null, output)];
     }
   });

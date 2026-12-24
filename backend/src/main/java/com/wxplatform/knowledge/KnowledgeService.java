@@ -24,6 +24,7 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -162,7 +163,8 @@ public class KnowledgeService {
         Inputs.check("PARSED".equals(version.get("parseStatus")), "文件还没有解析成功，不能发布");
         Inputs.check(until == null || until.isAfter(from == null ? LocalDateTime.now() : from), "失效时间必须晚于生效时间");
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime start = from == null ? now : from;
+        // DATETIME 按秒四舍五入，先截断才能立即生效。
+        LocalDateTime start = from == null ? now.truncatedTo(ChronoUnit.SECONDS) : from;
         if (start.isAfter(now)) {
             // 新版生效前旧版继续有效，到时自动失效，不会出现两份同时有效。
             db.update("UPDATE kb_version SET valid_until = ? WHERE document_id = ? AND status = 'PUBLISHED' "

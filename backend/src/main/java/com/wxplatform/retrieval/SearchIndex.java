@@ -6,19 +6,16 @@ import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.cjk.CJKAnalyzer;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
-import org.apache.lucene.document.KnnFloatVectorField;
 import org.apache.lucene.document.LongPoint;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.IndexSearcher;
-import org.apache.lucene.search.KnnFloatVectorQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.SearcherManager;
@@ -69,7 +66,7 @@ public class SearchIndex {
 
     /** @param id 类型加编号，例如 MESSAGE:12 */
     public record Entry(String id, String type, Collection<Long> groups, String title, String body, Long millis,
-                        String parent, float[] vector) {
+                        String parent) {
     }
 
     private final Directory directory;
@@ -118,9 +115,6 @@ public class SearchIndex {
         }
         if (entry.millis() != null) {
             document.add(new LongPoint("time", entry.millis()));
-        }
-        if (entry.vector() != null) {
-            document.add(new KnnFloatVectorField("vector", entry.vector(), VectorSimilarityFunction.COSINE));
         }
         writer.updateDocument(new Term("id", entry.id()), document);
     }
@@ -182,10 +176,6 @@ public class SearchIndex {
             all.add(filter, BooleanClause.Occur.FILTER);
         }
         return search(all.build(), limit);
-    }
-
-    List<String> vector(Scope scope, float[] vector, int limit) throws IOException {
-        return search(new KnnFloatVectorQuery("vector", vector, limit, filter(scope)), limit);
     }
 
     private static Query filter(Scope scope) {

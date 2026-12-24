@@ -44,6 +44,11 @@ public class RetrievalService {
         List<List<String>> channels = new ArrayList<>();
         try {
             channels.add(index.keyword(scope, query, CANDIDATES));
+            // 已确认的结论单独占一路，避免被大量旧原话挤掉。
+            if (scope.types().isEmpty()) {
+                channels.add(index.keyword(new Scope(scope.everything(), scope.groupId(), Set.of("CLAIM"),
+                        scope.fromMillis(), scope.untilMillis()), query, 5));
+            }
         } catch (IOException e) {
             log.error("search failed", e);
             return List.of();
@@ -116,6 +121,8 @@ public class RetrievalService {
                 + "SELECT 'MESSAGE', id FROM wx_message WHERE content_text IS NOT NULL ORDER BY id");
         db.update("INSERT INTO search_change (object_type, object_id) "
                 + "SELECT 'VERSION', id FROM kb_version WHERE parse_status = 'PARSED' ORDER BY id");
+        db.update("INSERT INTO search_change (object_type, object_id) "
+                + "SELECT 'CLAIM', id FROM wiki_claim WHERE status = 'CONFIRMED' ORDER BY id");
     }
 
     @Scheduled(initialDelayString = "${app.worker-initial-delay-ms:5000}", fixedDelay = 1000)
@@ -155,6 +162,19 @@ public class RetrievalService {
             version(id);
             return;
         }
+        if (type.equals("CLAIM")) {
+            Map<String, Object> row = db.one("SELECT c.fact, c.project_id, c.confirmed_at, p.name FROM wiki_claim c "
+                    + "JOIN wx_project p ON p.id = c.project_id WHERE c.id = ? AND c.status = 'CONFIRMED'", id);
+            if (row == null) {
+                index.delete("CLAIM:" + id);
+                return;
+            }
+            List<Long> groups = db.rows("SELECT g.group_id FROM wx_group_project g WHERE g.project_id = ?",
+                    row.get("projectId")).stream().map(group -> Db.number(group, "groupId")).toList();
+            index.put(new Entry("CLAIM:" + id, "CLAIM", groups, (String) row.get("name"), (String) row.get("fact"),
+                    SourceReader.millis(SourceReader.time(row.get("confirmedAt"))), null));
+            return;
+        }
         if (type.equals("MESSAGE")) {
             Map<String, Object> row = db.one("SELECT m.content_text, m.occurred_at_utc, g.id AS group_id "
                     + "FROM wx_message m JOIN wx_group g ON g.account_id = m.account_id "
@@ -165,7 +185,7 @@ public class RetrievalService {
             }
             index.put(new Entry("MESSAGE:" + id, "MESSAGE", List.of(Db.number(row, "groupId")), "",
                     (String) row.get("contentText"), SourceReader.millis(com.wxplatform.message.MessageTime.toLocal(
-                            SourceReader.time(row.get("occurredAtUtc")))), null, null));
+                            SourceReader.time(row.get("occurredAtUtc")))), null));
         }
     }
 
@@ -191,7 +211,7 @@ public class RetrievalService {
             String title = version.get("title") + " " + (block.get("heading") == null ? "" : block.get("heading"))
                     + " " + (block.get("businessKey") == null ? "" : block.get("businessKey"));
             index.put(new Entry("BLOCK:" + block.get("id"), "BLOCK", groups, title, (String) block.get("body"),
-                    SourceReader.millis(SourceReader.time(version.get("createdAt"))), parent, null));
+                    SourceReader.millis(SourceReader.time(version.get("createdAt"))), parent));
         }
     }
 }

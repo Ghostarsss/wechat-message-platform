@@ -172,6 +172,18 @@ public class ArchiveService {
         db.update("INSERT INTO wx_file_deletion (storage_path, attempt_count, next_attempt_at, created_at) "
                 + "SELECT storage_path, 0, CAST(? AS DATETIME), CAST(? AS DATETIME) FROM wx_attachment "
                 + "WHERE storage_path IS NOT NULL AND message_id IN " + selected, withTimes);
+        // 清理后，检索目录和各处保存的原文快照也不再保留内容。
+        db.update("INSERT INTO search_change (object_type, object_id) SELECT 'MESSAGE', id FROM wx_message WHERE "
+                + condition, params);
+        db.update("INSERT INTO search_change (object_type, object_id) SELECT 'VERSION', id FROM kb_version "
+                + "WHERE message_id IN " + selected, params);
+        for (String table : List.of("outbox_evidence", "wiki_evidence")) {
+            db.update("UPDATE " + table + " SET excerpt = '（原消息已清理）' WHERE kind = 'MESSAGE' AND object_id IN "
+                    + selected, params);
+            db.update("UPDATE " + table + " SET excerpt = '（原文件已清理）' WHERE kind = 'BLOCK' AND object_id IN "
+                    + "(SELECT b.id FROM kb_block b JOIN kb_version v ON v.id = b.version_id WHERE v.message_id IN "
+                    + selected + ")", params);
+        }
         db.update("DELETE FROM wx_attachment WHERE message_id IN " + selected, params);
         db.update("DELETE FROM wx_message WHERE " + condition, params);
     }

@@ -123,6 +123,9 @@ public class GroupAdminController {
             requireProject(projectId);
             db.update("INSERT INTO wx_group_project (group_id, project_id) VALUES (?, ?)",
                     groupId, projectId);
+            // 项目结论可用于哪些群随关联变化。取消关联的群在读取时核对。
+            db.update("INSERT INTO search_change (object_type, object_id) SELECT 'CLAIM', id FROM wiki_claim "
+                    + "WHERE status = 'CONFIRMED' AND project_id = ?", projectId);
         }
         return Db.map("saved", true);
     }

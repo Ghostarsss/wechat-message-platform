@@ -36,6 +36,7 @@ public class SourceReader {
         return switch (kind) {
             case "MESSAGE" -> message(id, groupId);
             case "BLOCK" -> block(id, groupId);
+            case "CLAIM" -> claim(id, groupId);
             default -> null;
         };
     }
@@ -77,6 +78,30 @@ public class SourceReader {
                 time(row.get("publishedAt") != null ? row.get("publishedAt") : row.get("createdAt")));
     }
 
+    /** 用于群回复时，群必须关联该项目，并且每条证据都能在该群使用。没有原文证据的结论只在后台使用。 */
+    private Evidence claim(long id, Long groupId) {
+        LocalDateTime now = LocalDateTime.now();
+        Map<String, Object> row = db.one("SELECT c.fact, c.topic, c.project_id, c.confirmed_at, p.name FROM wiki_claim c "
+                + "JOIN wx_project p ON p.id = c.project_id WHERE c.id = ? AND c.status = 'CONFIRMED' "
+                + "AND (c.valid_from IS NULL OR c.valid_from <= ?) AND (c.valid_until IS NULL OR c.valid_until > ?)",
+                id, now, now);
+        if (row == null) {
+            return null;
+        }
+        List<Map<String, Object>> evidence = db.rows("SELECT kind, object_id FROM wiki_evidence WHERE claim_id = ?", id);
+        for (Map<String, Object> source : evidence) {
+            if (read((String) source.get("kind"), Db.number(source, "objectId"), groupId) == null) {
+                return null;
+            }
+        }
+        if (groupId != null && (evidence.isEmpty() || !db.exists("SELECT group_id FROM wx_group_project "
+                + "WHERE group_id = ? AND project_id = ?", groupId, row.get("projectId")))) {
+            return null;
+        }
+        return new Evidence("CLAIM", id, "项目“" + row.get("name") + "”已确认的结论", (String) row.get("fact"),
+                time(row.get("confirmedAt")));
+    }
+
     /** 前后相邻的内容，供查看上下文。只返回同一会话或同一版本。 */
     public List<Evidence> context(String kind, long id, Long groupId) {
         if (read(kind, id, groupId) == null) {
@@ -93,7 +118,7 @@ public class SourceReader {
                     + "ORDER BY m.occurred_at_utc, m.id LIMIT 6) ORDER BY occurred_at_utc, id", id, id);
             case "BLOCK" -> db.rows("SELECT b.id FROM kb_block b JOIN kb_block c ON c.id = ? "
                     + "AND b.version_id = c.version_id WHERE b.seq BETWEEN c.seq - 2 AND c.seq + 2 ORDER BY b.seq", id);
-            default -> List.<Map<String, Object>>of();
+            default -> List.of(Db.map("id", id));
         };
         return rows.stream().map(row -> read(kind, Db.number(row, "id"), groupId))
                 .filter(java.util.Objects::nonNull).toList();
