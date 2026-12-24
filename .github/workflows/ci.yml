@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
           cache: maven
           cache-dependency-path: backend/pom.xml
       - working-directory: backend
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - run: javac -encoding UTF-8 -Xlint:all -d "$RUNNER_TEMP/collector" collector/src/*.java
 
   pages:

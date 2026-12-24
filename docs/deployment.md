@@ -6,7 +6,7 @@
 
 WeRC、微信、Spring Boot、MySQL 都在同一台 Windows 电脑。
 
-1. 安装 JDK 17+、MySQL 8、Maven 3.9+（或用项目自带 `backend/mvnw`）。
+1. 安装 JDK 21+、MySQL 8、Maven 3.9+（或用项目自带 `backend/mvnw`）。
 2. 创建数据库：`mysql -uroot -p < sql/schema.sql`。表结构由后端启动时自动创建和升级。
 3. 在 WeRC 桌面端登录微信 →「Bot 接入」→ 启动并授权 Bot，复制连接配置。
    各功能需要的令牌权限和管理后台的开启方法见 [admin.md](admin.md)。

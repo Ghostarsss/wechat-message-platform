@@ -70,7 +70,7 @@
 
 ```
 wechat-message-platform/
-├── backend/        Spring Boot 3 后端（Java 17，Web + WebFlux WebClient，
+├── backend/        Spring Boot 后端（Java 21，Web + WebFlux WebClient，
 │                   MyBatis-Plus，MySQL 8；内置管理页面静态资源）
 ├── collector/      跨机器模式的独立采集客户端（纯 JDK 17，零依赖）
 ├── frontend/       管理页面说明（页面由后端内置提供）
@@ -85,7 +85,7 @@ wechat-message-platform/
 
 ## 快速开始（同机直连：Windows + WeRC + 后端 + MySQL）
 
-前置：JDK 17+、MySQL 8、微信已登录、WeRC 已安装。
+前置：JDK 21+、MySQL 8、微信已登录、WeRC 已安装。
 
 1. 初始化数据库：
 

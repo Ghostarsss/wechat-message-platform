@@ -1,11 +1,11 @@
-FROM maven:3.9-eclipse-temurin-17 AS build
+FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
 COPY pom.xml .
 RUN mvn -q -DskipTests dependency:go-offline || true
 COPY src ./src
 RUN mvn -q -DskipTests package
 
-FROM eclipse-temurin:17-jre
+FROM eclipse-temurin:21-jre
 WORKDIR /app
 RUN useradd --system --home /app appuser \
     && mkdir -p /app/data/attachments /app/data/secret /app/logs \
