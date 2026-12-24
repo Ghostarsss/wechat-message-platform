@@ -94,7 +94,7 @@ wechat-message-platform/
    ```
 
 2. 在 WeRC 桌面端打开「Bot 接入」，启动并授权 Bot，复制生成的连接配置
-   （地址、`account_id`、令牌）。令牌需要 `messages:read`、`media:read`、
+   （地址、`account_id`、令牌）。令牌需要 `messages:read`、`events:read`、`media:read`、
    `media:write` 权限（语音专用读取使用 `media:read`，其他媒体准备下载使用 `media:write`）。
 
 3. 设置环境变量（PowerShell 示例；完整配置见 `config/application-example.yml`）：

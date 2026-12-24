@@ -5,6 +5,7 @@ logs/
 collector/classes/
 collector/collector.properties
 collector/collector-position.txt
+collector/collector-event-position.txt
 .env
 
 # prebuilt jar ships in the ZIP, not in git
