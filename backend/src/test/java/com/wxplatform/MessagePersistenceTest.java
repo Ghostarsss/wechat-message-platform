@@ -41,12 +41,18 @@ class MessagePersistenceTest {
     com.wxplatform.group.GroupService groupService;
     @Autowired
     com.wxplatform.ai.AiReplyQueue replyQueue;
+    @Autowired
+    com.wxplatform.common.Db db;
+    @Autowired
+    com.wxplatform.config.AppProperties properties;
 
     @BeforeEach
     void clean() {
         jdbc.update("DELETE FROM wx_attachment");
         jdbc.update("DELETE FROM wx_message");
         jdbc.update("DELETE FROM wx_cursor");
+        jdbc.update("DELETE FROM wx_quarantine");
+        TestMessages.register(jdbc);
     }
 
     @Test
@@ -78,10 +84,9 @@ class MessagePersistenceTest {
     void dbFailureRollsBackAndDoesNotAdvanceCursor() {
         persistence.save(parser.parse(TestMessages.text(203, "正常"), null, null));
         assertEquals(203, persistence.currentCursor("acct_test", 0));
-        // conversation_id longer than VARCHAR(191) forces a DB write failure.
-        ParsedMessage broken = new ParsedMessage(
-                "acct_test", 204, "1", "x".repeat(300), "wxid_sender1", "unknown",
-                1, null, "boom", TestMessages.text(204, "boom"), null, "STORED", null);
+        // native_message_id longer than VARCHAR(64) forces a DB write failure.
+        ParsedMessage broken = parser.parse(TestMessages.text(204, "boom")
+                .replace("9007199254741999", "9".repeat(80)), null, null);
         assertThrows(RuntimeException.class, () -> persistence.save(broken));
         assertEquals(203, persistence.currentCursor("acct_test", 0));
         assertEquals(1, messageMapper.selectCount(null));
@@ -104,12 +109,54 @@ class MessagePersistenceTest {
     }
 
     @Test
+    void anotherMessageAtTheSamePositionNeverOverwrites() {
+        long id = persistence.save(parser.parse(TestMessages.text(220, "原文"), null, null)).messageId();
+        MessagePersistenceService.SaveResult conflict = persistence.save(parser.parse(
+                TestMessages.text(220, "另一条").replace("9007199254741999", "42")
+                        .replace("wxid_sender1", "wxid_other"), null, null));
+        assertEquals(MessagePersistenceService.Outcome.QUARANTINED, conflict.outcome());
+        assertEquals("原文", messageMapper.selectById(id).getContentText());
+        assertEquals("wxid_sender1", messageMapper.selectById(id).getSenderId());
+        // 新安装实例的相同位置是另一条消息。
+        assertTrue(persistence.save(parser.parse(TestMessages.text(220, "新实例"), null, null),
+                "pc2", com.wxplatform.message.EventKind.CATCH_UP).inserted());
+        assertEquals(0, persistence.currentCursor("acct_test", "pc3", 0));
+    }
+
+    @Test
+    void tooManyBadMessagesStopTheStream() {
+        for (int i = 0; i < 20; i++) {
+            persistence.quarantine("acct_test", "default", 230 + i, null, "PARSE_FAILED", "x", "{}");
+        }
+        assertThrows(RuntimeException.class, () -> persistence.quarantine(
+                "acct_test", "default", 250, null, "PARSE_FAILED", "x", "{}"));
+        assertEquals(249, persistence.currentCursor("acct_test", 0));
+        // 未确认属于登记群的内容不保存。
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM wx_quarantine WHERE event_json IS NOT NULL", Integer.class));
+    }
+
+    @Test
+    void speakingTimeDoesNotDependOnTheServerTimeZone() {
+        java.util.TimeZone original = java.util.TimeZone.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+            ParsedMessage parsed = parser.parse(TestMessages.text(260, "时间"), null, null);
+            assertEquals(java.time.LocalDateTime.of(2026, 12, 14, 12, 0), parsed.occurred().utc());
+            assertEquals("ORIGINAL", parsed.occurred().quality());
+        } finally {
+            java.util.TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
     void restartResumesFromPersistedCursor() {
         persistence.save(parser.parse(TestMessages.text(207, "a"), null, null));
         persistence.save(parser.parse(TestMessages.text(208, "b"), null, null));
         // A fresh service instance (simulating restart) sees the same cursor.
         MessagePersistenceService restarted = new MessagePersistenceService(
-                messageMapper, cursorMapper, attachmentMapper, groupService, replyQueue);
+                messageMapper, cursorMapper, attachmentMapper, groupService, replyQueue,
+                db, properties);
         assertEquals(208, restarted.currentCursor("acct_test", 0));
         assertEquals(0, restarted.currentCursor("never_seen_account", 0));
     }

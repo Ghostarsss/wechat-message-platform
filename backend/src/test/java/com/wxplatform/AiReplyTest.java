@@ -73,7 +73,7 @@ class AiReplyTest {
     }
 
     private void receive(String row) {
-        persistence.save(parser.parse(row, null, null));
+        persistence.save(parser.parse(TestMessages.live(row), null, null));
     }
 
     private static String mention(long position, String text) {
@@ -107,6 +107,32 @@ class AiReplyTest {
         assertEquals(1, count("wx_ai_reply_job"));
         assertEquals("wechat_message_database",
                 jdbc.queryForObject("SELECT sender_source FROM wx_message", String.class));
+    }
+
+    private String reason(long position) {
+        return jdbc.queryForObject("SELECT reply_reason FROM wx_message WHERE position = ?",
+                String.class, position);
+    }
+
+    @Test
+    void oldMessagesNeverGetAReplyEvenWhenTheAuthorIsConfirmedLater() {
+        String old = mention(710, "@机器人 去年的问题");
+        persistence.save(parser.parse(old.replace("wechat_message_database", "pending"), null, null));
+        receive(mention(710, "@机器人 去年的问题"));
+        assertEquals("NOT_LIVE", reason(710));
+        assertEquals(0, count("wx_ai_reply_job"));
+    }
+
+    @Test
+    void reasonExplainsWhyThereIsNoReply() {
+        receive(TestMessages.text(711, "普通消息"));
+        assertEquals("NOT_MENTIONED", reason(711));
+        receive(mention(712, "自己").replace("wxid_sender1", "wxid_bot"));
+        assertEquals("SELF", reason(712));
+        receive(mention(713, "@机器人").replace("wechat_message_database", "pending"));
+        assertEquals("WAITING_AUTHOR", reason(713));
+        receive(mention(713, "@机器人"));
+        assertEquals("QUEUED", reason(713));
     }
 
     @Test

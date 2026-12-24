@@ -30,7 +30,7 @@ public class VoiceTranscriptionService {
         this.messageMapper = messageMapper;
     }
 
-    public void transcribeAsync(long position) {
+    public void transcribeAsync(long messageId, long position) {
         if (!properties.isEnabled() || !properties.isConfigured()
                 || !properties.getMedia().isDownloadEnabled()) return;
         executor.submit(() -> {
@@ -40,7 +40,7 @@ public class VoiceTranscriptionService {
                     log.warn("voice transcription returned empty text position={}", position);
                     return;
                 }
-                messageMapper.updateVoiceTranscript(properties.getAccountId(), position, transcript);
+                messageMapper.updateVoiceTranscript(messageId, transcript);
                 log.info("voice transcription saved position={} chars={}", position, transcript.length());
             } catch (RuntimeException e) {
                 // ASR is an optional enrichment. Never roll back message or audio persistence.

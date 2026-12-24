@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.wxplatform.ai.AiReplyQueue;
 import com.wxplatform.common.Db;
 import com.wxplatform.config.WercProperties;
+import com.wxplatform.message.EventKind;
 import com.wxplatform.message.MessagePersistenceService;
 import com.wxplatform.message.WercMessageParser;
 import jakarta.annotation.PreDestroy;
@@ -97,13 +98,14 @@ public class WercEventListener {
 
     private void refresh(long position) {
         String account = properties.getAccountId();
+        String instance = properties.getSourceInstance();
         // The message stream may not have stored this row yet; saving it from
         // here would move the message cursor past rows that are still missing.
-        while (running && position > persistence.currentCursor(account, properties.getInitialPosition())) {
+        while (running && position > persistence.currentCursor(account, instance, properties.getInitialPosition())) {
             pause(1000);
         }
         Map<String, Object> stored = db.one("SELECT sender_source, raw_json FROM wx_message "
-                + "WHERE account_id = ? AND position = ?", account, position);
+                + "WHERE account_id = ? AND source_instance = ? AND position = ?", account, instance, position);
         if (!running || stored == null || (AiReplyQueue.VERIFIED.equals(stored.get("senderSource"))
                 && AiReplyQueue.VERIFIED.equals(
                         db.parse(stored.get("rawJson")).at("/mentions/source").asText()))) {
@@ -111,12 +113,16 @@ public class WercEventListener {
         }
         JsonNode row = db.parse(client.pollMessages(position - 1, 1).block()).at("/data/0");
         if (row.path("position").asLong() == position) {
-            persistence.save(parser.parse(db.json(row), position, account));
+            // 是否还能补上回复由首次保存的判定决定，这里只补作者。
+            persistence.save(parser.parse(db.json(row), position, account), instance, EventKind.CATCH_UP);
         }
     }
 
     private String cursorKey() {
-        return "werc_events:" + Db.hash(properties.getAccountId()).substring(0, 16);
+        return "werc_events:" + Db.hash(properties.getAccountId()).substring(0, 16)
+                // 默认实例沿用升级前的键，避免重复读取旧事件。
+                + (MessagePersistenceService.DEFAULT_INSTANCE.equals(properties.getSourceInstance())
+                ? "" : ":" + properties.getSourceInstance());
     }
 
     private void pause(long millis) {

@@ -59,9 +59,9 @@ class ReportServiceTest {
 
     private void message(long position, LocalDateTime time, String text) {
         jdbc.update("INSERT INTO wx_message (account_id, position, conversation_id, message_type, "
-                + "content_text, raw_json, message_time, processing_status, created_at) "
-                + "VALUES ('acct_test', ?, 'group1@chatroom', 1, ?, '{}', ?, 'STORED', ?)",
-                position, text, time, time);
+                + "content_text, raw_json, message_time, occurred_at_utc, processing_status, created_at) "
+                + "VALUES ('acct_test', ?, 'group1@chatroom', 1, ?, '{}', ?, ?, 'STORED', ?)",
+                position, text, time, com.wxplatform.message.MessageTime.toUtc(time), time);
     }
 
     private String status(String group) {

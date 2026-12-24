@@ -7,10 +7,10 @@ import com.wxplatform.common.Secrets;
 import com.wxplatform.config.AppProperties;
 import com.wxplatform.media.AttachmentService;
 import com.wxplatform.message.MessagePersistenceService;
-import com.wxplatform.message.ParsedMessage;
-import com.wxplatform.message.WercMessageParser;
+import com.wxplatform.message.MessageReceiver;
 import com.wxplatform.message.WxAttachment;
 import com.wxplatform.message.WxAttachmentMapper;
+import com.wxplatform.message.WxMessage;
 import com.wxplatform.message.WxMessageMapper;
 import com.wxplatform.outbox.OutboxService;
 import org.slf4j.Logger;
@@ -29,7 +29,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Map;
 
 /**
@@ -49,8 +52,7 @@ public class IngestController {
     private static final Logger log = LoggerFactory.getLogger(IngestController.class);
 
     private final AppProperties appProperties;
-    private final WercMessageParser parser;
-    private final MessagePersistenceService persistence;
+    private final MessageReceiver receiver;
     private final AttachmentService attachmentService;
     private final WxMessageMapper messageMapper;
     private final WxAttachmentMapper attachmentMapper;
@@ -58,16 +60,14 @@ public class IngestController {
     private final OutboxService outbox;
 
     public IngestController(AppProperties appProperties,
-                            WercMessageParser parser,
-                            MessagePersistenceService persistence,
+                            MessageReceiver receiver,
                             AttachmentService attachmentService,
                             WxMessageMapper messageMapper,
                             WxAttachmentMapper attachmentMapper,
                             ObjectMapper objectMapper,
                             OutboxService outbox) {
         this.appProperties = appProperties;
-        this.parser = parser;
-        this.persistence = persistence;
+        this.receiver = receiver;
         this.attachmentService = attachmentService;
         this.messageMapper = messageMapper;
         this.attachmentMapper = attachmentMapper;
@@ -117,6 +117,8 @@ public class IngestController {
     /**
      * Body: {"account_id":"...","position":123,"event":{ ...raw WeRC row... }}
      * The raw row is stored verbatim; position/account are cross-checked.
+     * 可选 source_instance（安装实例）和 received_at（采集端收到的时间，带时区）。
+     * outcome 为 STORED、DUPLICATE、SKIPPED 或 QUARANTINED，四种都可以推进位置。
      */
     @PostMapping("/messages")
     public ResponseEntity<Map<String, Object>> ingestMessage(
@@ -134,12 +136,14 @@ public class IngestController {
         String accountId = body.path("account_id").asText(null);
         Long position = body.hasNonNull("position") ? body.get("position").asLong() : null;
         String rawJson = objectMapper.writeValueAsString(event);
-        ParsedMessage parsed = parser.parse(rawJson, position, accountId);
-        MessagePersistenceService.SaveResult result = persistence.save(parsed);
+        MessagePersistenceService.SaveResult result = receiver.receive(rawJson, position, accountId,
+                instance(body.path("source_instance").asText(null)), receivedAt(body));
         return ResponseEntity.ok(Map.of(
+                "outcome", result.outcome().name(),
+                "reason", result.reason() == null ? "" : result.reason(),
                 "inserted", result.inserted(),
                 "messageId", result.messageId() == null ? -1 : result.messageId(),
-                "position", parsed.position(),
+                "position", position == null ? event.path("position").asLong() : position,
                 "attachmentId", result.attachmentId() == null ? -1 : result.attachmentId()));
     }
 
@@ -153,6 +157,7 @@ public class IngestController {
             @RequestParam("account_id") String accountId,
             @RequestParam("position") long position,
             @RequestParam("media_kind") String mediaKind,
+            @RequestParam(value = "source_instance", required = false) String sourceInstance,
             @RequestParam("file") MultipartFile file) throws IOException {
         ResponseEntity<Map<String, Object>> authError = checkKey(ingestKey);
         if (authError != null) {
@@ -163,12 +168,13 @@ public class IngestController {
             return ResponseEntity.badRequest()
                     .body(Map.of("code", "BAD_REQUEST", "message", "unsupported media_kind"));
         }
-        Long messageId = messageMapper.selectIdByAccountAndPosition(accountId, position);
-        if (messageId == null) {
+        WxMessage message = messageMapper.selectBySource(accountId, instance(sourceInstance), position);
+        if (message == null) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "code", "MESSAGE_NOT_FOUND",
                     "message", "push the message before its attachment"));
         }
+        Long messageId = message.getId();
         WxAttachment attachment = attachmentMapper.selectOne(
                 new LambdaQueryWrapper<WxAttachment>()
                         .eq(WxAttachment::getMessageId, messageId)
@@ -211,6 +217,26 @@ public class IngestController {
                 attachment.getId(), mediaKind, position, stored.sizeBytes());
         return ResponseEntity.ok(Map.of("stored", true, "duplicate", false,
                 "attachmentId", attachment.getId()));
+    }
+
+    private static String instance(String value) {
+        if (value == null || value.isBlank()) {
+            return MessagePersistenceService.DEFAULT_INSTANCE;
+        }
+        if (!value.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new IllegalArgumentException("invalid source_instance");
+        }
+        return value;
+    }
+
+    /** 旧采集端不带时间，按服务器收到的时间计算。 */
+    private static Instant receivedAt(JsonNode body) {
+        try {
+            return body.hasNonNull("received_at")
+                    ? OffsetDateTime.parse(body.get("received_at").asText()).toInstant() : Instant.now();
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException("invalid received_at");
+        }
     }
 
     private ResponseEntity<Map<String, Object>> checkKey(String provided) {

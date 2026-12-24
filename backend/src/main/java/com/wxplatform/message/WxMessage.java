@@ -12,6 +12,7 @@ public class WxMessage {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String accountId;
+    private String sourceInstance;
     /** WeRC native message position (SSE event id). */
     private Long position;
     private String nativeMessageId;
@@ -27,7 +28,29 @@ public class WxMessage {
     /** STORED / UNSUPPORTED_PENDING (voice in phase 1). */
     private String processingStatus;
     private LocalDateTime createdAt;
+    private String eventKind;
+    private String replyReason;
+    /** 发言时间，UTC。 */
+    private LocalDateTime occurredAtUtc;
+    private String timeQuality;
 
+    /** 页面显示用的发言时间，带时区。 */
+    public String getOccurredAt() {
+        return occurredAtUtc == null ? null : occurredAtUtc.atOffset(java.time.ZoneOffset.UTC)
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
+
+    public String getSourceInstance() { return sourceInstance; }
+    public void setSourceInstance(String sourceInstance) { this.sourceInstance = sourceInstance; }
+    public String getEventKind() { return eventKind; }
+    public void setEventKind(String eventKind) { this.eventKind = eventKind; }
+    public String getReplyReason() { return replyReason; }
+    public void setReplyReason(String replyReason) { this.replyReason = replyReason; }
+    public LocalDateTime getOccurredAtUtc() { return occurredAtUtc; }
+    public void setOccurredAtUtc(LocalDateTime occurredAtUtc) { this.occurredAtUtc = occurredAtUtc; }
+    public String getTimeQuality() { return timeQuality; }
+    public void setTimeQuality(String timeQuality) { this.timeQuality = timeQuality; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getAccountId() { return accountId; }

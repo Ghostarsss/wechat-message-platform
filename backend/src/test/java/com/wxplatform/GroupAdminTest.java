@@ -46,7 +46,7 @@ class GroupAdminTest {
     @AfterEach
     void clean() {
         for (String table : new String[]{"wx_attachment", "wx_message", "wx_cursor",
-                "wx_group", "wx_member", "wx_project"}) {
+                "wx_group", "wx_member", "wx_project", "wx_setting", "wx_group_candidate"}) {
             jdbc.update("DELETE FROM " + table);
         }
     }
@@ -70,13 +70,16 @@ class GroupAdminTest {
 
     @Test
     void groupProjectAndClassification() throws Exception {
-        long message = persistence.save(parser.parse(TestMessages.text(601, "报价"), null, null)).messageId();
+        persistence.save(parser.parse(TestMessages.text(599, "未开启发现"), null, null));
+        send(put("/api/admin/groups/discovery"), "{\"enabled\":true}").andExpect(status().isOk());
+        assertNull(persistence.save(parser.parse(TestMessages.text(600, "未登记"), null, null)).messageId());
         mockMvc.perform(get("/api/admin/groups/candidates").header("X-Api-Token", "test-api-token"))
-                .andExpect(jsonPath("$[0].conversationId").value("group1@chatroom"))
-                .andExpect(jsonPath("$[0].messageCount").value(1));
+                .andExpect(jsonPath("$.items[0].conversationId").value("group1@chatroom"))
+                .andExpect(jsonPath("$.items[0].seenCount").value(1));
         int project = create("/api/admin/projects", "{\"code\":\"P1\",\"name\":\"堆场\"}");
         int other = create("/api/admin/projects", "{\"code\":\"P2\",\"name\":\"其他\"}");
         createGroup("[" + project + "]");
+        long message = persistence.save(parser.parse(TestMessages.text(601, "报价"), null, null)).messageId();
         mockMvc.perform(get("/api/admin/groups").header("X-Api-Token", "test-api-token"))
                 .andExpect(jsonPath("$[0].collectionEnabled").value(true))
                 .andExpect(jsonPath("$[0].projects[0].code").value("P1"));

@@ -8,6 +8,7 @@ import com.wxplatform.common.Actor;
 import com.wxplatform.common.ApiException;
 import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
+import com.wxplatform.message.MessageTime;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -202,19 +203,21 @@ public class ReportService {
 
     /** The latest messages of the period that fit into one model request. */
     private String records(Map<String, Object> group, LocalDateTime from, LocalDateTime until) {
-        List<Map<String, Object>> messages = db.rows("SELECT m.message_time, m.message_type, "
+        List<Map<String, Object>> messages = db.rows("SELECT m.occurred_at_utc, m.message_type, "
                         + "m.content_text, m.sender_id, p.display_name FROM wx_message m "
                         + "LEFT JOIN wx_member p ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
-                        + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.message_time >= ? "
-                        + "AND m.message_time < ? ORDER BY m.position DESC LIMIT " + MAX_MESSAGES,
-                group.get("accountId"), group.get("conversationId"), from, until);
+                        + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.occurred_at_utc >= ? "
+                        + "AND m.occurred_at_utc < ? ORDER BY m.occurred_at_utc DESC, m.id DESC LIMIT "
+                        + MAX_MESSAGES,
+                group.get("accountId"), group.get("conversationId"),
+                MessageTime.toUtc(from), MessageTime.toUtc(until));
         List<String> lines = new ArrayList<>();
         int length = 0;
         boolean truncated = messages.size() == MAX_MESSAGES;
         for (Map<String, Object> message : messages) {
             Object author = message.get("displayName") != null ? message.get("displayName")
                     : message.get("senderId") != null ? message.get("senderId") : "未知成员";
-            String line = message.get("messageTime") + " | " + author + "："
+            String line = MessageTime.toLocal((LocalDateTime) message.get("occurredAtUtc")) + " | " + author + "："
                     + content((int) Db.number(message, "messageType"), (String) message.get("contentText"));
             length += line.length() + 1;
             if (length > MAX_CHARS) {

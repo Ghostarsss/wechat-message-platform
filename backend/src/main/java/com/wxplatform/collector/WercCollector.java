@@ -5,8 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wxplatform.config.WercProperties;
 import com.wxplatform.media.AttachmentService;
 import com.wxplatform.message.MessagePersistenceService;
-import com.wxplatform.message.ParsedMessage;
-import com.wxplatform.message.WercMessageParser;
+import com.wxplatform.message.MessageReceiver;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,7 +51,7 @@ public class WercCollector {
 
     private final WercProperties properties;
     private final WercClient client;
-    private final WercMessageParser parser;
+    private final MessageReceiver receiver;
     private final MessagePersistenceService persistence;
     private final AttachmentService attachmentService;
     private final ObjectMapper objectMapper;
@@ -70,13 +69,13 @@ public class WercCollector {
 
     public WercCollector(WercProperties properties,
                          WercClient client,
-                         WercMessageParser parser,
+                         MessageReceiver receiver,
                          MessagePersistenceService persistence,
                          AttachmentService attachmentService,
                          ObjectMapper objectMapper) {
         this.properties = properties;
         this.client = client;
-        this.parser = parser;
+        this.receiver = receiver;
         this.persistence = persistence;
         this.attachmentService = attachmentService;
         this.objectMapper = objectMapper;
@@ -131,8 +130,7 @@ public class WercCollector {
             return;
         }
         int gen = generation.incrementAndGet();
-        long after = persistence.currentCursor(
-                properties.getAccountId(), properties.getInitialPosition());
+        long after = cursor();
         state.set("CONNECTING");
         if (properties.isPollingMode()) {
             scheduler.submit(() -> pollLoop(gen, after));
@@ -161,14 +159,7 @@ public class WercCollector {
         switch (type) {
             case "message.received" -> {
                 markConnected();
-                Long ssePosition = parsePosition(event.id());
-                ParsedMessage parsed = parser.parse(
-                        event.data(), ssePosition, properties.getAccountId());
-                MessagePersistenceService.SaveResult result = persistence.save(parsed);
-                receivedCount.incrementAndGet();
-                if (result.inserted() && result.attachmentId() != null) {
-                    attachmentService.downloadAsync(result.attachmentId());
-                }
+                receive(event.data(), parsePosition(event.id()));
             }
             case "receive.status" -> {
                 markConnected();
@@ -182,6 +173,20 @@ public class WercCollector {
             }
             default -> log.debug("ignoring SSE event type={}", type);
         }
+    }
+
+    private void receive(String row, Long position) {
+        MessagePersistenceService.SaveResult result = receiver.receive(row, position,
+                properties.getAccountId(), properties.getSourceInstance(), Instant.now());
+        receivedCount.incrementAndGet();
+        if (result.inserted() && result.attachmentId() != null) {
+            attachmentService.downloadAsync(result.attachmentId());
+        }
+    }
+
+    private long cursor() {
+        return persistence.currentCursor(properties.getAccountId(),
+                properties.getSourceInstance(), properties.getInitialPosition());
     }
 
     private void pollLoop(int gen, long after) {
@@ -199,15 +204,9 @@ public class WercCollector {
                 int count = 0;
                 if (data.isArray()) {
                     for (JsonNode row : data) {
-                        ParsedMessage parsed = parser.parse(
-                                objectMapper.writeValueAsString(row), null,
-                                properties.getAccountId());
-                        MessagePersistenceService.SaveResult result = persistence.save(parsed);
-                        receivedCount.incrementAndGet();
+                        receive(objectMapper.writeValueAsString(row),
+                                row.hasNonNull("position") ? row.get("position").asLong() : null);
                         count++;
-                        if (result.inserted() && result.attachmentId() != null) {
-                            attachmentService.downloadAsync(result.attachmentId());
-                        }
                     }
                 }
                 long next = page.path("next_cursor").asLong(cursor);
@@ -226,8 +225,7 @@ public class WercCollector {
                 log.warn("WeRC polling failed ({}), retry in {}s: {}",
                         failures, delay, e.getMessage());
                 // Re-read the persisted cursor: it is the only source of truth.
-                cursor = persistence.currentCursor(
-                        properties.getAccountId(), properties.getInitialPosition());
+                cursor = cursor();
                 sleepQuietly(delay * 1000L);
             }
         }
@@ -308,8 +306,7 @@ public class WercCollector {
         long position = 0;
         try {
             if (properties.getAccountId() != null && !properties.getAccountId().isBlank()) {
-                position = persistence.currentCursor(
-                        properties.getAccountId(), properties.getInitialPosition());
+                position = cursor();
             }
         } catch (RuntimeException e) {
             lastError.set("cursor read failed: " + e.getMessage());

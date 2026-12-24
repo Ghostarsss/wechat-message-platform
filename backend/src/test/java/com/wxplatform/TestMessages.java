@@ -6,6 +6,17 @@ public final class TestMessages {
     private TestMessages() {
     }
 
+    /** 只有已登记的群会被保存。 */
+    public static void register(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        jdbc.update("INSERT IGNORE INTO wx_group (account_id, conversation_id, display_name) "
+                + "VALUES ('acct_test', 'group1@chatroom', '测试群')");
+    }
+
+    /** 把固定的发言时间改为现在，使消息成为实时消息。 */
+    public static String live(String row) {
+        return row.replace("2026-12-14T20:00:00+08:00", java.time.OffsetDateTime.now().toString());
+    }
+
     public static String text(long position, String text) {
         return row(position, 1, null, "\"text\":\"" + text + "\"", null, null);
     }

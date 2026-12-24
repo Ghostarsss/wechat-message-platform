@@ -1,6 +1,10 @@
 package com.wxplatform.message;
 
 import com.wxplatform.ai.AiReplyQueue;
+import com.wxplatform.common.ApiException;
+import com.wxplatform.common.Db;
+import com.wxplatform.common.Inputs;
+import com.wxplatform.config.AppProperties;
 import com.wxplatform.group.GroupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,7 +12,10 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 /**
  * The reliability core: message insert + attachment metadata + cursor advance
@@ -17,9 +24,11 @@ import java.time.LocalDateTime;
  * <ul>
  *   <li>Insert succeeds, cursor update fails -&gt; whole transaction rolls
  *       back, the message is redelivered after reconnect and stored then.</li>
- *   <li>Message already stored (redelivery) -&gt; no duplicate row (unique key
- *       account_id+position), cursor still advances past it.</li>
- *   <li>Redelivery with a confirmed sender -&gt; completes the stored row.</li>
+ *   <li>Message already stored (redelivery) -&gt; no duplicate row, cursor
+ *       still advances past it.</li>
+ *   <li>Redelivery with a confirmed sender -&gt; completes the stored row, but
+ *       only when it is the same message. A different message at the same
+ *       position is quarantined and never overwrites the stored one.</li>
  *   <li>DB write fails -&gt; exception propagates, cursor does not move, the
  *       SSE client reconnects from the persisted cursor.</li>
  * </ul>
@@ -29,130 +38,214 @@ public class MessagePersistenceService {
 
     private static final Logger log = LoggerFactory.getLogger(MessagePersistenceService.class);
 
+    public static final String DEFAULT_INSTANCE = "default";
+    /** 短时间内隔离过多，说明是整体故障而不是个别坏消息，应停下来等人处理。 */
+    private static final int QUARANTINE_LIMIT = 20;
+    private static final int QUARANTINE_WINDOW_MINUTES = 10;
+    /** 作者确认晚到时，仍可补发回复的最长时间。 */
+    private static final int AUTHOR_WAIT_MINUTES = 10;
+
     private final WxMessageMapper messageMapper;
     private final WxCursorMapper cursorMapper;
     private final WxAttachmentMapper attachmentMapper;
     private final GroupService groupService;
     private final AiReplyQueue replyQueue;
+    private final Db db;
+    private final AppProperties properties;
 
     public MessagePersistenceService(WxMessageMapper messageMapper,
                                      WxCursorMapper cursorMapper,
                                      WxAttachmentMapper attachmentMapper,
                                      GroupService groupService,
-                                     AiReplyQueue replyQueue) {
+                                     AiReplyQueue replyQueue,
+                                     Db db,
+                                     AppProperties properties) {
         this.messageMapper = messageMapper;
         this.cursorMapper = cursorMapper;
         this.attachmentMapper = attachmentMapper;
         this.groupService = groupService;
         this.replyQueue = replyQueue;
+        this.db = db;
+        this.properties = properties;
     }
 
-    /** messageId is null when the group is paused or the message was purged. */
-    public record SaveResult(boolean inserted, Long messageId, Long attachmentId) {
+    public enum Outcome {
+        STORED, DUPLICATE, SKIPPED, QUARANTINED
+    }
+
+    /** messageId is null when the message was skipped or quarantined. */
+    public record SaveResult(Outcome outcome, String reason, Long messageId, Long attachmentId) {
+
+        public boolean inserted() {
+            return outcome == Outcome.STORED;
+        }
+    }
+
+    /** 默认实例、以服务器当前时间判断是否实时。 */
+    @Transactional(rollbackFor = Exception.class)
+    public SaveResult save(ParsedMessage parsed) {
+        return save(parsed, DEFAULT_INSTANCE, kindOf(parsed, Instant.now()));
+    }
+
+    /**
+     * 发言时间与采集端收到的时间足够接近才算实时。首次接入从头回放、断线后补收的
+     * 消息因此都只存档。时间没有时区时无法证明是实时，也按补收处理。
+     *
+     * @param receivedAt 采集端时钟的当前时间，与 WeRC 在同一台电脑，不受服务器时钟偏差影响
+     */
+    public EventKind kindOf(ParsedMessage parsed, Instant receivedAt) {
+        if (!"ORIGINAL".equals(parsed.occurred().quality())) {
+            return EventKind.CATCH_UP;
+        }
+        long age = Duration.between(parsed.occurred().instant(), receivedAt).toSeconds();
+        return age >= -60 && age <= properties.getLiveWindowSeconds() ? EventKind.LIVE : EventKind.CATCH_UP;
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public SaveResult save(ParsedMessage parsed) {
-        Long existingId = messageMapper.selectIdByAccountAndPosition(
-                parsed.accountId(), parsed.position());
-        boolean inserted = false;
-        Long messageId = existingId;
-        Long attachmentId = null;
-
-        if (existingId == null && !groupService.accepts(
-                parsed.accountId(), parsed.conversationId(), parsed.position())) {
-            advanceCursor(parsed.accountId(), parsed.position());
-            return new SaveResult(false, null, null);
-        }
-
-        if (existingId == null) {
-            WxMessage entity = new WxMessage();
-            entity.setAccountId(parsed.accountId());
-            entity.setPosition(parsed.position());
-            entity.setNativeMessageId(parsed.nativeMessageId());
-            entity.setConversationId(parsed.conversationId());
-            entity.setSenderId(parsed.senderId());
-            entity.setSenderSource(parsed.senderSource());
-            entity.setMessageType(parsed.messageType());
-            entity.setAppSubtype(parsed.appSubtype());
-            entity.setContentText(parsed.contentText());
-            entity.setRawJson(parsed.rawJson());
-            entity.setMessageTime(parsed.messageTime());
-            entity.setProcessingStatus(parsed.processingStatus());
-            entity.setCreatedAt(LocalDateTime.now());
+    public SaveResult save(ParsedMessage parsed, String instance, EventKind kind) {
+        WxMessage existing = messageMapper.selectBySource(parsed.accountId(), instance, parsed.position());
+        if (existing == null) {
+            String refused = groupService.refusal(parsed);
+            if (refused != null) {
+                cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+                return new SaveResult(Outcome.SKIPPED, refused, null, null);
+            }
             try {
-                messageMapper.insert(entity);
-                inserted = true;
-                messageId = entity.getId();
+                return insert(parsed, instance, kind);
             } catch (DuplicateKeyException race) {
                 // Another writer (e.g. collector push racing the SSE client)
                 // stored it first. Treat as redelivery, do not fail.
-                messageId = messageMapper.selectIdByAccountAndPosition(
-                        parsed.accountId(), parsed.position());
-                if (messageId == null) {
+                existing = messageMapper.selectLatestBySource(
+                        parsed.accountId(), instance, parsed.position());
+                if (existing == null) {
                     throw race;
                 }
             }
-
-            if (inserted && parsed.attachment() != null) {
-                WxAttachment attachment = new WxAttachment();
-                attachment.setMessageId(messageId);
-                attachment.setAccountId(parsed.accountId());
-                attachment.setPosition(parsed.position());
-                attachment.setMediaKind(parsed.attachment().mediaKind());
-                attachment.setOriginalName(parsed.attachment().originalName());
-                attachment.setExtension(parsed.attachment().extension());
-                attachment.setSizeBytes(parsed.attachment().sizeBytes());
-                attachment.setStatus("PENDING");
-                attachment.setRetryCount(0);
-                attachment.setCreatedAt(LocalDateTime.now());
-                attachment.setUpdatedAt(LocalDateTime.now());
-                attachmentMapper.insert(attachment);
-                attachmentId = attachment.getId();
-            }
-        } else if (parsed.senderId() != null
-                && AiReplyQueue.VERIFIED.equals(parsed.senderSource())) {
-            messageMapper.updateAuthor(existingId, parsed.senderId(),
+        }
+        String difference = difference(existing, parsed);
+        if (difference != null) {
+            return quarantine(parsed.accountId(), instance, parsed.position(), parsed.conversationId(),
+                    "POSITION_CONFLICT", "已保存消息 #" + existing.getId() + "，不同的字段：" + difference,
+                    parsed.rawJson());
+        }
+        if (parsed.senderId() != null && AiReplyQueue.VERIFIED.equals(parsed.senderSource())) {
+            messageMapper.updateAuthor(existing.getId(), parsed.senderId(),
                     parsed.senderSource(), parsed.rawJson());
+            completeReply(existing, parsed);
         }
-        replyQueue.enqueue(parsed, messageId);
-
-        advanceCursor(parsed.accountId(), parsed.position());
-
-        if (inserted) {
-            // Never log message bodies or tokens; ids/positions only.
-            log.debug("stored message account={} position={} type={} conversation={}",
-                    parsed.accountId(), parsed.position(),
-                    parsed.messageType(), parsed.conversationId());
-        }
-        return new SaveResult(inserted, messageId, attachmentId);
+        cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+        return new SaveResult(Outcome.DUPLICATE, null, existing.getId(), null);
     }
 
-    private void advanceCursor(String accountId, long position) {
-        int updated = cursorMapper.advance(accountId, position);
-        if (updated == 0) {
-            WxCursor existing = cursorMapper.selectById(accountId);
-            if (existing == null) {
-                WxCursor cursor = new WxCursor();
-                cursor.setAccountId(accountId);
-                cursor.setLastPosition(position);
-                cursor.setUpdatedAt(LocalDateTime.now());
-                try {
-                    cursorMapper.insert(cursor);
-                } catch (DuplicateKeyException race) {
-                    cursorMapper.advance(accountId, position);
-                }
-            }
-            // else: cursor already >= position, nothing to do (monotonic).
+    private SaveResult insert(ParsedMessage parsed, String instance, EventKind kind) {
+        WxMessage entity = new WxMessage();
+        entity.setAccountId(parsed.accountId());
+        entity.setSourceInstance(instance);
+        entity.setPosition(parsed.position());
+        entity.setNativeMessageId(parsed.nativeMessageId());
+        entity.setConversationId(parsed.conversationId());
+        entity.setSenderId(parsed.senderId());
+        entity.setSenderSource(parsed.senderSource());
+        entity.setMessageType(parsed.messageType());
+        entity.setAppSubtype(parsed.appSubtype());
+        entity.setContentText(parsed.contentText());
+        entity.setRawJson(parsed.rawJson());
+        entity.setMessageTime(parsed.messageTime());
+        entity.setOccurredAtUtc(parsed.occurred().utc());
+        entity.setTimeQuality(parsed.occurred().quality());
+        entity.setEventKind(kind.name());
+        entity.setProcessingStatus(parsed.processingStatus());
+        entity.setCreatedAt(LocalDateTime.now());
+        messageMapper.insert(entity);
+
+        Long attachmentId = null;
+        if (parsed.attachment() != null) {
+            WxAttachment attachment = new WxAttachment();
+            attachment.setMessageId(entity.getId());
+            attachment.setAccountId(parsed.accountId());
+            attachment.setPosition(parsed.position());
+            attachment.setMediaKind(parsed.attachment().mediaKind());
+            attachment.setOriginalName(parsed.attachment().originalName());
+            attachment.setExtension(parsed.attachment().extension());
+            attachment.setSizeBytes(parsed.attachment().sizeBytes());
+            attachment.setStatus("PENDING");
+            attachment.setRetryCount(0);
+            attachment.setCreatedAt(LocalDateTime.now());
+            attachment.setUpdatedAt(LocalDateTime.now());
+            attachmentMapper.insert(attachment);
+            attachmentId = attachment.getId();
         }
+        messageMapper.updateReplyReason(entity.getId(),
+                replyQueue.enqueue(parsed, entity.getId(), kind).name());
+        cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+        // Never log message bodies or tokens; ids/positions only.
+        log.debug("stored message account={} position={} type={} conversation={} kind={}",
+                parsed.accountId(), parsed.position(), parsed.messageType(), parsed.conversationId(), kind);
+        return new SaveResult(Outcome.STORED, null, entity.getId(), attachmentId);
+    }
+
+    /** 只有首次收到时就在等待作者确认的实时消息，才能在确认后补上回复。 */
+    private void completeReply(WxMessage existing, ParsedMessage parsed) {
+        if (!EventKind.LIVE.name().equals(existing.getEventKind())
+                || !AiReplyQueue.Reason.WAITING_AUTHOR.name().equals(existing.getReplyReason())) {
+            return;
+        }
+        AiReplyQueue.Reason reason = existing.getCreatedAt()
+                .isBefore(LocalDateTime.now().minusMinutes(AUTHOR_WAIT_MINUTES))
+                ? AiReplyQueue.Reason.EXPIRED
+                : replyQueue.enqueue(parsed, existing.getId(), EventKind.LIVE);
+        messageMapper.updateReplyReason(existing.getId(), reason.name());
+    }
+
+    /** 两边都有值且不同才算冲突，缺失的字段可能稍后补齐。 */
+    private static String difference(WxMessage stored, ParsedMessage incoming) {
+        if (differs(stored.getConversationId(), incoming.conversationId())) {
+            return "会话";
+        }
+        if (differs(stored.getNativeMessageId(), incoming.nativeMessageId())) {
+            return "原生消息 ID";
+        }
+        return Objects.equals(stored.getMessageType(), incoming.messageType()) ? null : "消息类型";
+    }
+
+    private static boolean differs(String a, String b) {
+        return a != null && b != null && !a.equals(b);
+    }
+
+    /**
+     * 隔离一条消息并继续处理后面的消息。只有确认属于已登记且采集中的群才保存原始事件。
+     * 短时间内隔离过多时抛出异常，位置不推进，由采集端等待重试。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SaveResult quarantine(String accountId, String instance, long position, String conversationId,
+                                 String reason, String detail, String rawJson) {
+        boolean allowed = groupService.isCollecting(accountId, conversationId);
+        LocalDateTime now = LocalDateTime.now();
+        int added = db.update("INSERT IGNORE INTO wx_quarantine (account_id, source_instance, position, "
+                        + "conversation_id, reason, detail, event_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                accountId, instance, position, allowed ? conversationId : null, reason,
+                Inputs.cut(detail, 500), allowed ? rawJson : null, now);
+        long recent = Db.number(db.one("SELECT COUNT(*) AS total FROM wx_quarantine WHERE account_id = ? "
+                + "AND source_instance = ? AND status = 'OPEN' AND created_at >= ?",
+                accountId, instance, now.minusMinutes(QUARANTINE_WINDOW_MINUTES)), "total");
+        if (recent > QUARANTINE_LIMIT) {
+            throw new ApiException(503, "QUARANTINE_LIMIT", "短时间内隔离的消息过多，已暂停接收。"
+                    + "请在“采集状态”查看原因；如果重装过桌面端，请为采集端设置新的实例名");
+        }
+        cursorMapper.advance(accountId, instance, position);
+        if (added > 0) {
+            log.warn("message quarantined account={} position={} reason={}", accountId, position, reason);
+        }
+        return new SaveResult(Outcome.QUARANTINED, reason, null, null);
     }
 
     /** Persisted cursor for an account, or {@code fallback} on first run. */
     public long currentCursor(String accountId, long fallback) {
-        WxCursor cursor = cursorMapper.selectById(accountId);
-        if (cursor == null || cursor.getLastPosition() == null) {
-            return fallback;
-        }
-        return cursor.getLastPosition();
+        return currentCursor(accountId, DEFAULT_INSTANCE, fallback);
+    }
+
+    public long currentCursor(String accountId, String instance, long fallback) {
+        Long position = cursorMapper.find(accountId, instance);
+        return position == null ? fallback : position;
     }
 }

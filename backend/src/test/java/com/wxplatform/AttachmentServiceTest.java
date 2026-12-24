@@ -57,6 +57,8 @@ class AttachmentServiceTest {
         jdbc.update("DELETE FROM wx_attachment");
         jdbc.update("DELETE FROM wx_message");
         jdbc.update("DELETE FROM wx_cursor");
+        jdbc.update("DELETE FROM wx_quarantine");
+        TestMessages.register(jdbc);
     }
 
     @Test

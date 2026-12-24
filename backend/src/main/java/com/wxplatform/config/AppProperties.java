@@ -11,11 +11,15 @@ public class AppProperties {
     private String apiToken = "";
     /** X-Ingest-Key for collector pushes. Empty = ingest endpoints disabled. */
     private String ingestKey = "";
+    /** 发言与收到相差不超过该秒数才算实时消息，才可能触发回复。 */
+    private long liveWindowSeconds = 180;
     /** Base64 of 32 bytes that encrypts the stored AI key. Empty = use secretFile. */
     private String secretKey = "";
     /** Created on first use when secretKey is empty. Back it up with the database. */
     private String secretFile = "./data/secret/ai-config.key";
 
+    public long getLiveWindowSeconds() { return liveWindowSeconds; }
+    public void setLiveWindowSeconds(long liveWindowSeconds) { this.liveWindowSeconds = liveWindowSeconds; }
     public String getStorageDir() { return storageDir; }
     public void setStorageDir(String storageDir) { this.storageDir = storageDir; }
     public String getApiToken() { return apiToken; }

@@ -3,8 +3,9 @@ Admin.addTab({
   id: 'groups', title: '群与项目',
   async render() {
     const {h, api, run, field, checklist, form, panel, table, time, tag, button} = Admin;
-    const [groups, candidates, projects] = await Promise.all([
+    const [groups, found, projects] = await Promise.all([
       api('/api/admin/groups'), api('/api/admin/groups/candidates'), api('/api/admin/projects')]);
+    const candidates = found.items;
     const projectOptions = projects.map(p => ({value: p.id, label: p.name + '（' + p.code + '）'}));
 
     const code = h('input', {required: true, maxLength: 80, placeholder: 'YARD-2026-01'});
@@ -26,12 +27,15 @@ Admin.addTab({
       retentionDays: days.value ? Number(days.value) : null, projectIds: linked.ids()
     }), '群聊已登记');
 
-    const candidateTable = table(['群 ID', '已采集消息', '最近消息', ''], candidates.map(c => [
-      c.conversationId, String(c.messageCount), time(c.lastMessageTime), button('填入登记表单', () => {
+    const candidateTable = table(['群 ID', '登记前已保存', '最近消息', ''], candidates.map(c => [
+      c.conversationId, String(c.messageCount), time(c.lastSeenAt), button('填入登记表单', () => {
         account.value = c.accountId;
         conversation.value = c.conversationId;
         groupName.focus();
-      })]), '已采集的群都已登记。');
+      })]), '没有待登记的群。');
+    const discovery = button(found.discoveryEnabled ? '关闭发现新群' : '开启发现新群', e => run(
+      () => api('/api/admin/groups/discovery', 'PUT', {enabled: !found.discoveryEnabled}),
+      found.discoveryEnabled ? '已关闭，并清除了候选记录' : '已开启', e.target));
 
     const items = groups.map(g => {
       const picked = checklist(projectOptions, g.projects.map(p => p.id));
@@ -54,9 +58,11 @@ Admin.addTab({
     });
 
     return [
-      panel('已登记群聊', '未登记的群仍会照常采集。登记后可以关联项目、暂停采集和设置其他规则。',
+      panel('已登记群聊', '只保存已登记且采集中的群。未登记的群和私聊不保存，之后登记也不会补回以前的消息。',
         items.length ? items : h('p', {class: 'empty'}, '还没有登记群聊。')),
-      panel('待登记的群', '从已采集消息中找到的群。', candidateTable),
+      panel('待登记的群', found.discoveryEnabled
+        ? '正在记录未登记群的 ID 和消息数，不保存名称和内容。登记完成后建议关闭。'
+        : '开启后，会记录有新消息的未登记群的 ID，方便登记。不保存名称和内容。', [discovery, candidateTable]),
       panel('登记群聊', null, groupForm),
       panel('项目', '一个群可以关联多个项目，一个项目也可以跨多个群。',
         table(['代号', '名称', '关联群', '已归类消息'], projects.map(p => [p.code, p.name, String(p.groupCount), String(p.messageCount)]), '还没有项目。')),

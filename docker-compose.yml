@@ -47,6 +47,8 @@ services:
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
       # 前面有 Nginx/Caddy 等 HTTPS 代理时设为 framework
       FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
+      # 业务时区，决定写入和显示的本地时间
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Asia/Shanghai}
       APP_STORAGE_DIR: /app/data/attachments
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
       APP_SECRET_FILE: /app/data/secret/ai-config.key

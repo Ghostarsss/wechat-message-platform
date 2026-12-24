@@ -5,11 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-
 /**
  * Parses one WeRC native message row into a {@link ParsedMessage}.
  * Unknown message types are preserved as-is (raw JSON + type number);
@@ -42,10 +37,10 @@ public class WercMessageParser {
         try {
             root = objectMapper.readTree(rawJson);
         } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("WeRC message is not valid JSON", e);
+            throw new MessageFormatException("WeRC message is not valid JSON");
         }
         if (root == null || !root.isObject()) {
-            throw new IllegalArgumentException("WeRC message JSON must be an object");
+            throw new MessageFormatException("WeRC message JSON must be an object");
         }
 
         JsonNode payload = root.path("payload");
@@ -88,7 +83,7 @@ public class WercMessageParser {
         String senderSource = text(author, "source");
 
         String contentText = extractContentText(root, message, messageType);
-        LocalDateTime messageTime = parseObservedAt(text(payload, "observed_at"));
+        MessageTime occurred = MessageTime.of(text(payload, "observed_at"));
         String processingStatus = "STORED";
         ParsedMessage.AttachmentHint attachment = attachmentHint(root, messageType, appSubtype);
 
@@ -103,7 +98,8 @@ public class WercMessageParser {
                 appSubtype,
                 contentText,
                 rawJson,
-                messageTime,
+                MessageTime.toLocal(occurred.utc()),
+                occurred,
                 processingStatus,
                 attachment);
     }
@@ -160,27 +156,6 @@ public class WercMessageParser {
                 // Emoticon (47) and everything else keep raw JSON only.
                 return null;
         }
-    }
-
-    private LocalDateTime parseObservedAt(String observedAt) {
-        if (observedAt == null || observedAt.isBlank()) {
-            return null;
-        }
-        try {
-            return OffsetDateTime.parse(observedAt)
-                    .atZoneSameInstant(ZoneId.systemDefault())
-                    .toLocalDateTime();
-        } catch (RuntimeException ignored) {
-            // fall through to local formats
-        }
-        for (String pattern : new String[]{"yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"}) {
-            try {
-                return LocalDateTime.parse(observedAt, DateTimeFormatter.ofPattern(pattern));
-            } catch (RuntimeException ignored) {
-                // try next
-            }
-        }
-        return null;
     }
 
     private static String text(JsonNode node, String field) {

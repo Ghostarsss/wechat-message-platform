@@ -103,8 +103,7 @@ public class AiReplyWorker {
         if (group == null) {
             return;
         }
-        String deliveryKey = Db.hash("ai-reply:" + message.get("accountId")
-                + ":" + message.get("position"));
+        String deliveryKey = Db.hash("ai-reply:message:" + job.messageId());
         if (db.exists("SELECT id FROM wx_outbox WHERE delivery_key = ?", deliveryKey)) {
             return;
         }
@@ -144,9 +143,10 @@ public class AiReplyWorker {
                         + "p.display_name FROM wx_message m LEFT JOIN wx_member p "
                         + "ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
                         + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.message_type IN (1, 34) "
-                        + "AND m.content_text IS NOT NULL AND m.position < ? "
-                        + "ORDER BY m.position DESC LIMIT " + CONTEXT_MESSAGES,
-                message.get("accountId"), message.get("conversationId"), message.get("position"));
+                        + "AND m.content_text IS NOT NULL AND (m.occurred_at_utc, m.id) < (?, ?) "
+                        + "ORDER BY m.occurred_at_utc DESC, m.id DESC LIMIT " + CONTEXT_MESSAGES,
+                message.get("accountId"), message.get("conversationId"),
+                message.get("occurredAtUtc"), message.get("id"));
         StringBuilder prompt = new StringBuilder("群聊：").append(group.get("displayName"))
                 .append("\n最近群聊内容（从旧到新）：\n");
         for (int i = history.size() - 1; i >= 0; i--) {

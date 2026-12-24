@@ -50,6 +50,8 @@ mybatis-plus:
 # WeRC connection (direct mode: this backend runs on the same Windows machine
 # as WeRC, or at least can reach the WeRC loopback API).
 # Get base-url / account-id / token from the WeRC desktop app:
+  # 发言与收到相差不超过这么多秒才算实时。补收的旧消息只存档，不触发回复。
+  live-window-seconds: ${APP_LIVE_WINDOW_SECONDS:180}
 #   Bot 接入 -> 启动并授权 Bot -> copy the generated connection config.
 # NEVER commit a real token. Prefer environment variables.
 # ---------------------------------------------------------------------------
@@ -67,6 +69,8 @@ werc:
   # To only collect new messages, first check the current tail position with
   # the polling endpoint and put that value here. See README.
   initial-position: ${WERC_INITIAL_POSITION:0}
+  # 重装桌面端后消息位置会从头开始，此时换一个新名称（字母、数字、- 和 _）。
+  source-instance: ${WERC_SOURCE_INSTANCE:default}
   # Send approved outbox messages through WeRC (direct mode only). The token
   # needs messages:send, operations:create and messages:execute.
   send-enabled: ${WERC_SEND_ENABLED:false}
@@ -84,6 +88,8 @@ werc:
     retry-scan-seconds: 60
 
 app:
+  # 发言与收到相差不超过这么多秒才算实时。补收的旧消息只存档，不触发回复。
+  live-window-seconds: ${APP_LIVE_WINDOW_SECONDS:180}
   # Local directory for attachment bodies (relative to the working directory
   # unless an absolute path is given).
   storage-dir: ${APP_STORAGE_DIR:./data/attachments}

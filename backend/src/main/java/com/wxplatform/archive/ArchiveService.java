@@ -6,6 +6,7 @@ import com.wxplatform.common.Db;
 import com.wxplatform.common.Inputs;
 import com.wxplatform.group.GroupService;
 import com.wxplatform.media.AttachmentService;
+import com.wxplatform.message.MessageTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -59,30 +60,36 @@ public class ArchiveService {
     /** What a purge would delete now. */
     public Map<String, Object> purgePlan(long groupId) {
         Map<String, Object> group = groups.require(groupId);
-        long through = Db.number(db.one("SELECT COALESCE(MAX(position), 0) AS through_position "
+        long through = Db.number(db.one("SELECT COALESCE(MAX(id), 0) AS through_id "
                 + "FROM wx_message WHERE account_id = ? AND conversation_id = ?",
-                group.get("accountId"), group.get("conversationId")), "throughPosition");
+                group.get("accountId"), group.get("conversationId")), "throughId");
         return plan(group, through);
     }
 
     /**
      * Delete the previewed messages. Messages that arrived after the preview
-     * have a higher position and are kept.
+     * have a higher id and are kept.
      */
     @Transactional
-    public Map<String, Object> purge(long groupId, long throughPosition, String planToken) {
+    public Map<String, Object> purge(long groupId, long throughId, String planToken) {
         Map<String, Object> group = groups.lock(groupId);
-        Map<String, Object> plan = plan(group, throughPosition);
+        Map<String, Object> plan = plan(group, throughId);
         if (!plan.get("planToken").equals(planToken)) {
             throw ApiException.conflict("归档内容已变化，请重新预览后再确认");
         }
         // Raised first so that no path stores these positions again.
-        db.update("UPDATE wx_group SET purge_before_position = ? WHERE id = ?",
-                Math.max(throughPosition, Db.number(group, "purgeBeforePosition")), groupId);
-        delete("account_id = ? AND conversation_id = ? AND position <= ?",
-                group.get("accountId"), group.get("conversationId"), throughPosition);
+        Map<String, Object> last = db.one("SELECT COALESCE(MAX(position), 0) AS position, "
+                + "MAX(occurred_at_utc) AS occurred FROM wx_message "
+                + "WHERE account_id = ? AND conversation_id = ? AND id <= ?",
+                group.get("accountId"), group.get("conversationId"), throughId);
+        db.update("UPDATE wx_group SET purge_before_position = GREATEST(purge_before_position, ?), "
+                        + "purge_before_utc = CASE WHEN purge_before_utc IS NULL OR purge_before_utc < ? "
+                        + "THEN ? ELSE purge_before_utc END WHERE id = ?",
+                last.get("position"), last.get("occurred"), last.get("occurred"), groupId);
+        delete("account_id = ? AND conversation_id = ? AND id <= ?",
+                group.get("accountId"), group.get("conversationId"), throughId);
         db.audit("group_archive_purged", Actor.name(), Db.map("groupId", groupId,
-                "throughPosition", throughPosition, "messageCount", plan.get("messageCount"),
+                "throughId", throughId, "messageCount", plan.get("messageCount"),
                 "attachmentCount", plan.get("attachmentCount")));
         return plan;
     }
@@ -91,19 +98,19 @@ public class ArchiveService {
         Object account = group.get("accountId");
         Object conversation = group.get("conversationId");
         long messages = Db.number(db.one("SELECT COUNT(*) AS total FROM wx_message "
-                + "WHERE account_id = ? AND conversation_id = ? AND position <= ?",
+                + "WHERE account_id = ? AND conversation_id = ? AND id <= ?",
                 account, conversation, through), "total");
         Map<String, Object> files = db.one("SELECT COUNT(*) AS total, "
                 + "COALESCE(SUM(CASE WHEN a.storage_path IS NOT NULL THEN a.size_bytes ELSE 0 END), 0) "
                 + "AS total_bytes FROM wx_attachment a JOIN wx_message m ON m.id = a.message_id "
-                + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.position <= ?",
+                + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.id <= ?",
                 account, conversation, through);
         long attachmentCount = Db.number(files, "total");
         long bytes = Db.number(files, "totalBytes");
         String token = Db.hash(group.get("id") + ":" + through + ":" + messages + ":"
                 + attachmentCount + ":" + bytes);
         return Db.map("groupId", group.get("id"), "displayName", group.get("displayName"),
-                "throughPosition", through, "messageCount", messages,
+                "throughId", through, "messageCount", messages,
                 "attachmentCount", attachmentCount, "storedBytes", bytes, "planToken", token);
     }
 
@@ -135,9 +142,10 @@ public class ArchiveService {
         if (group.get("retentionDays") == null) {
             return 0;
         }
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(Db.number(group, "retentionDays"));
+        LocalDateTime cutoff = MessageTime.toUtc(
+                LocalDateTime.now().minusDays(Db.number(group, "retentionDays")));
         Object[] ids = db.rows("SELECT id FROM wx_message WHERE account_id = ? AND conversation_id = ? "
-                        + "AND COALESCE(message_time, created_at) < ? ORDER BY position LIMIT " + BATCH,
+                        + "AND occurred_at_utc < ? ORDER BY id LIMIT " + BATCH,
                 group.get("accountId"), group.get("conversationId"), cutoff)
                 .stream().map(row -> row.get("id")).toArray();
         if (ids.length > 0) {

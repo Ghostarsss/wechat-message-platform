@@ -168,7 +168,7 @@ public class AttachmentService {
                     attachment.getId(), attachment.getMediaKind(),
                     attachment.getPosition(), stored.sizeBytes());
             if ("VOICE".equals(attachment.getMediaKind())) {
-                voiceTranscriptionService.transcribeAsync(attachment.getPosition());
+                voiceTranscriptionService.transcribeAsync(attachment.getMessageId(), attachment.getPosition());
             }
             return true;
         } catch (RuntimeException e) {
@@ -210,7 +210,7 @@ public class AttachmentService {
 
     /**
      * Stores an uploaded/downloaded body under
-     * storage/yyyy/MM/{account}/{position}-{kind}.{ext} with size limit,
+     * storage/yyyy/MM/{account}/m{messageId}-{kind}.{ext} with size limit,
      * filename sanitization and path-traversal protection. Used both for
      * direct WeRC downloads and collector uploads.
      */
@@ -330,7 +330,8 @@ public class AttachmentService {
     private Path targetPath(WxAttachment attachment, String extension) {
         String month = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM"));
         String safeAccount = sanitizeSegment(attachment.getAccountId());
-        String fileName = attachment.getPosition() + "-"
+        // 用消息主键命名：重装桌面端后位置会重复，不能让新文件覆盖旧文件。
+        String fileName = "m" + attachment.getMessageId() + "-"
                 + attachment.getMediaKind().toLowerCase()
                 + (extension == null || extension.isBlank() ? "" : "." + extension);
         Path target = storageRoot().resolve(month).resolve(safeAccount)
@@ -354,14 +355,14 @@ public class AttachmentService {
         String name = firstNonBlank(fromHeader, attachment.getOriginalName());
         if (name == null) {
             String ext = resolveExtension(attachment, null);
-            name = attachment.getPosition() + "-" + attachment.getMediaKind().toLowerCase()
+            name = attachment.getMessageId() + "-" + attachment.getMediaKind().toLowerCase()
                     + (ext == null ? "" : "." + ext);
         }
         // Strip any directory part a sender may have embedded.
         name = name.replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).trim();
         if (name.isBlank() || name.equals(".") || name.equals("..")) {
-            name = attachment.getPosition() + "-" + attachment.getMediaKind().toLowerCase();
+            name = attachment.getMessageId() + "-" + attachment.getMediaKind().toLowerCase();
         }
         return name.length() > 255 ? name.substring(0, 255) : name;
     }

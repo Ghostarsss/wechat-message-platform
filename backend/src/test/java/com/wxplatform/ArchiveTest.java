@@ -70,14 +70,18 @@ class ArchiveTest {
         return jdbc.queryForObject("SELECT COUNT(*) FROM wx_message", Integer.class);
     }
 
+    private static long through(Map<String, Object> plan) {
+        return ((Number) plan.get("throughId")).longValue();
+    }
+
     @Test
     void purgeDeletesOnlyThePreviewedMessages() {
         Map<String, Object> plan = archive.purgePlan(groupId);
         assertEquals(2L, plan.get("messageCount"));
         assertEquals(1L, plan.get("attachmentCount"));
-        assertThrows(ApiException.class, () -> archive.purge(groupId, 902, "wrong"));
+        assertThrows(ApiException.class, () -> archive.purge(groupId, through(plan), "wrong"));
         persistence.save(parser.parse(TestMessages.text(903, "预览之后"), null, null));
-        archive.purge(groupId, 902, (String) plan.get("planToken"));
+        archive.purge(groupId, through(plan), (String) plan.get("planToken"));
         assertEquals(1, messages());
 
         // A repeated delivery of a purged message is not stored again.
@@ -90,9 +94,9 @@ class ArchiveTest {
 
     @Test
     void retentionDeletesOnlyExpiredMessages() {
-        jdbc.update("UPDATE wx_message SET message_time = ? WHERE position = 901",
+        jdbc.update("UPDATE wx_message SET occurred_at_utc = ? WHERE position = 901",
                 LocalDateTime.now().minusDays(31));
-        jdbc.update("UPDATE wx_message SET message_time = ? WHERE position = 902",
+        jdbc.update("UPDATE wx_message SET occurred_at_utc = ? WHERE position = 902",
                 LocalDateTime.now().minusDays(29));
         archive.expire();
         assertEquals(2, messages());

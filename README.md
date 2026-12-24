@@ -143,6 +143,10 @@ wechat-message-platform/
 | `WERC_ACCOUNT_ID` / `WERC_TOKEN` | Bot 连接配置，必填（直连模式） | 空 |
 | `WERC_MODE` | SSE 或 POLLING | SSE |
 | `WERC_INITIAL_POSITION` | 首次运行起始 position（之后以 DB 游标为准） | 0 |
+| `WERC_SOURCE_INSTANCE` | 来源安装实例，重装桌面端后换新名称 | default |
+| `APP_TIME_ZONE` | 业务时区 | Asia/Shanghai |
+| `APP_LIVE_WINDOW_SECONDS` | 超过该秒数才收到的消息不触发回复 | 180 |
+| `APP_COOKIE_SECURE` | 登录 Cookie 只走 HTTPS；必须用 http://内网IP 时设 false | true |
 | `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
 | `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
 | `APP_SECRET_KEY` / `APP_SECRET_FILE` | 加密 AI Key 的密钥（32 字节 Base64）或密钥文件 | 空 / `./data/secret/ai-config.key` |

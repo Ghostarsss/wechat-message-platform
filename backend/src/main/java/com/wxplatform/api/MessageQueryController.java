@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.wxplatform.collector.WercCollector;
 import com.wxplatform.media.AttachmentService;
+import com.wxplatform.message.MessageTime;
 import com.wxplatform.message.WxAttachment;
 import com.wxplatform.message.WxAttachmentMapper;
 import com.wxplatform.message.WxMessage;
@@ -74,7 +75,7 @@ public class MessageQueryController {
     /**
      * Paged message query. Filters: conversationId, senderId, messageType,
      * keyword (content_text LIKE), projectId (classified messages),
-     * from/to on message_time.
+     * from/to（服务器业务时区）按发言时间筛选。
      * List rows omit raw_json to keep responses small; use detail for raw.
      */
     @GetMapping("/messages")
@@ -96,16 +97,18 @@ public class MessageQueryController {
                         WxMessage::getSenderId, WxMessage::getSenderSource,
                         WxMessage::getMessageType, WxMessage::getAppSubtype,
                         WxMessage::getContentText, WxMessage::getMessageTime,
-                        WxMessage::getProcessingStatus, WxMessage::getCreatedAt)
+                        WxMessage::getProcessingStatus, WxMessage::getCreatedAt,
+                        WxMessage::getEventKind, WxMessage::getReplyReason,
+                        WxMessage::getOccurredAtUtc, WxMessage::getTimeQuality)
                 .eq(notBlank(conversationId), WxMessage::getConversationId, conversationId)
                 .eq(notBlank(senderId), WxMessage::getSenderId, senderId)
                 .eq(messageType != null, WxMessage::getMessageType, messageType)
                 .like(notBlank(keyword), WxMessage::getContentText, keyword)
                 .apply(projectId != null, "EXISTS (SELECT 1 FROM wx_message_project mp "
                         + "WHERE mp.message_id = wx_message.id AND mp.project_id = {0})", projectId)
-                .ge(from != null, WxMessage::getMessageTime, from)
-                .le(to != null, WxMessage::getMessageTime, to)
-                .orderByDesc(WxMessage::getMessageTime)
+                .ge(from != null, WxMessage::getOccurredAtUtc, MessageTime.toUtc(from))
+                .le(to != null, WxMessage::getOccurredAtUtc, MessageTime.toUtc(to))
+                .orderByDesc(WxMessage::getOccurredAtUtc)
                 .orderByDesc(WxMessage::getId);
         Page<WxMessage> result = messageMapper.selectPage(new Page<>(page, size), query);
         return new MessagePage(result.getTotal(), result.getCurrent(),

@@ -3,12 +3,12 @@ package com.wxplatform.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.wxplatform.common.Db;
 import com.wxplatform.group.GroupService;
+import com.wxplatform.message.EventKind;
 import com.wxplatform.message.ParsedMessage;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
-import java.util.Map;
 
 /** Decides which messages get an AI reply and queues one job per message. */
 @Component
@@ -27,20 +27,17 @@ public class AiReplyQueue {
         this.groups = groups;
     }
 
+    /** 首次收到时的回复判定，保存在 wx_message.reply_reason，便于说明为什么没有回复。 */
+    public enum Reason {
+        QUEUED, NOT_LIVE, NOT_TEXT, DISABLED, WAITING_AUTHOR, SELF, NOT_MENTIONED, EXPIRED
+    }
+
     /** Runs in the transaction that stores the message. */
-    public void enqueue(ParsedMessage message, long messageId) {
-        if (message.messageType() != 1 || message.contentText() == null) {
-            return;
-        }
-        JsonNode mentions = db.parse(message.rawJson()).path("mentions");
-        if (mentions.path("member_ids").isEmpty()
-                || !mentionsBot(settings.current(), message.senderId(), mentions)) {
-            return;
-        }
-        Map<String, Object> group = groups.find(message.accountId(), message.conversationId());
-        if (group == null || !Db.flag(group, "collectionEnabled")
+    public Reason enqueue(ParsedMessage message, long messageId, EventKind kind) {
+        Reason reason = decide(message, kind);
+        if (reason != Reason.QUEUED
                 || db.exists("SELECT id FROM wx_ai_reply_job WHERE message_id = ?", messageId)) {
-            return;
+            return reason;
         }
         LocalDateTime now = LocalDateTime.now();
         try {
@@ -49,6 +46,29 @@ public class AiReplyQueue {
         } catch (DuplicateKeyException ignored) {
             // Another writer queued the same message first.
         }
+        return reason;
+    }
+
+    private Reason decide(ParsedMessage message, EventKind kind) {
+        if (kind != EventKind.LIVE) {
+            return Reason.NOT_LIVE;
+        }
+        if (message.messageType() != 1 || message.contentText() == null) {
+            return Reason.NOT_TEXT;
+        }
+        AiSettings current = settings.current();
+        if (!current.canReply() || !groups.isCollecting(message.accountId(), message.conversationId())) {
+            return Reason.DISABLED;
+        }
+        JsonNode mentions = db.parse(message.rawJson()).path("mentions");
+        if (message.senderId() == null || !VERIFIED.equals(message.senderSource())
+                || !VERIFIED.equals(mentions.path("source").asText())) {
+            return Reason.WAITING_AUTHOR;
+        }
+        if (message.senderId().equals(current.botWechatId())) {
+            return Reason.SELF;
+        }
+        return mentionsBot(current, message.senderId(), mentions) ? Reason.QUEUED : Reason.NOT_MENTIONED;
     }
 
     /** True when the verified mentions name the bot and the bot is not the sender. */

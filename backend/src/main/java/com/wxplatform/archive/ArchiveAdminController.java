@@ -44,7 +44,7 @@ public class ArchiveAdminController {
 
     @PostMapping("/groups/{groupId}/purge")
     public Map<String, Object> purge(@PathVariable long groupId, @RequestBody JsonNode body) {
-        return archive.purge(groupId, Inputs.id(body.path("throughPosition"), "清理位置"),
+        return archive.purge(groupId, Inputs.id(body.path("throughId"), "清理范围"),
                 Inputs.text(body, "planToken", "预览标识", 64));
     }
 }

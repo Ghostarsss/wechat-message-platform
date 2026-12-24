@@ -55,15 +55,29 @@ public class GroupAdminController {
         return groups;
     }
 
-    /** Collected group conversations that are not registered yet. */
+    /** 未登记的群：“发现新群”开启期间记录的，以及升级前已经采集过的。 */
     @GetMapping("/groups/candidates")
-    public List<Map<String, Object>> candidates() {
-        return db.rows("SELECT m.account_id, m.conversation_id, COUNT(*) AS message_count, "
-                + "MAX(m.message_time) AS last_message_time FROM wx_message m "
-                + "WHERE m.conversation_id LIKE '%@chatroom' AND NOT EXISTS ("
-                + "SELECT 1 FROM wx_group g WHERE g.account_id = m.account_id "
-                + "AND g.conversation_id = m.conversation_id) "
-                + "GROUP BY m.account_id, m.conversation_id ORDER BY last_message_time DESC LIMIT 200");
+    public Map<String, Object> candidates() {
+        return Db.map("discoveryEnabled", groupService.discoveryEnabled(), "items", db.rows(
+                "SELECT c.account_id, c.conversation_id, SUM(c.stored) AS message_count, "
+                        + "SUM(c.seen) AS seen_count, MAX(c.last_at) AS last_seen_at FROM ("
+                        + "SELECT account_id, conversation_id, COUNT(*) AS stored, 0 AS seen, "
+                        + "MAX(message_time) AS last_at FROM wx_message "
+                        + "WHERE conversation_id LIKE '%@chatroom' GROUP BY account_id, conversation_id "
+                        + "UNION ALL SELECT account_id, conversation_id, 0, seen_count, last_seen_at "
+                        + "FROM wx_group_candidate) c "
+                        + "WHERE NOT EXISTS (SELECT 1 FROM wx_group g WHERE g.account_id = c.account_id "
+                        + "AND g.conversation_id = c.conversation_id) "
+                        + "GROUP BY c.account_id, c.conversation_id ORDER BY last_seen_at DESC LIMIT 200"));
+    }
+
+    @PutMapping("/groups/discovery")
+    @Transactional
+    public Map<String, Object> discovery(@RequestBody JsonNode body) {
+        Inputs.check(body.path("enabled").isBoolean(), "开关无效");
+        groupService.setDiscovery(body.get("enabled").asBoolean());
+        db.audit("group_discovery_changed", Actor.name(), Db.map("enabled", body.get("enabled").asBoolean()));
+        return Db.map("saved", true);
     }
 
     @PostMapping("/groups")
@@ -81,6 +95,8 @@ public class GroupAdminController {
                         + "collection_enabled, retention_days, purge_before_position, created_at) "
                         + "VALUES (?, ?, ?, ?, ?, 0, ?)",
                 account, conversation, name, true, days, LocalDateTime.now());
+        db.update("DELETE FROM wx_group_candidate WHERE account_id = ? AND conversation_id = ?",
+                account, conversation);
         if (body.has("projectIds")) {
             replaceProjects(id, body);
         }

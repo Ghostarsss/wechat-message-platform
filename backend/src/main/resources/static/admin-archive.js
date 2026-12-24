@@ -30,7 +30,7 @@ Admin.addTab({
       if (typed === null) return;
       if (typed.trim() !== plan.displayName) { notice('群名称不一致，没有清理', true); return; }
       run(() => api('/api/admin/groups/' + group.id + '/purge', 'POST',
-        {throughPosition: plan.throughPosition, planToken: plan.planToken}),
+        {throughId: plan.throughId, planToken: plan.planToken}),
         result => '已删除 ' + result.messageCount + ' 条消息，附件文件稍后从磁盘删除', control);
     };
 
