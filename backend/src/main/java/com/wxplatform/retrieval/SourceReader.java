@@ -37,6 +37,7 @@ public class SourceReader {
             case "MESSAGE" -> message(id, groupId);
             case "BLOCK" -> block(id, groupId);
             case "CLAIM" -> claim(id, groupId);
+            case "LINE" -> groupId == null ? line(id) : null;
             default -> null;
         };
     }
@@ -102,6 +103,20 @@ public class SourceReader {
                 time(row.get("confirmedAt")));
     }
 
+    /** 会议发言只供后台查看，不用于群回复。 */
+    private Evidence line(long id) {
+        Map<String, Object> row = db.one("SELECT l.speaker, l.start_ms, l.body, m.title, m.held_at FROM transcript_line l "
+                + "JOIN meeting m ON m.id = l.meeting_id WHERE l.id = ?", id);
+        if (row == null) {
+            return null;
+        }
+        long seconds = Db.number(row, "startMs") / 1000;
+        return new Evidence("LINE", id, "会议“" + row.get("title") + "” · "
+                + (row.get("speaker") == null ? "未知发言人" : row.get("speaker")) + (row.get("startMs") == null ? ""
+                : String.format(" · %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)),
+                (String) row.get("body"), time(row.get("heldAt")));
+    }
+
     /** 前后相邻的内容，供查看上下文。只返回同一会话或同一版本。 */
     public List<Evidence> context(String kind, long id, Long groupId) {
         if (read(kind, id, groupId) == null) {
@@ -118,6 +133,8 @@ public class SourceReader {
                     + "ORDER BY m.occurred_at_utc, m.id LIMIT 6) ORDER BY occurred_at_utc, id", id, id);
             case "BLOCK" -> db.rows("SELECT b.id FROM kb_block b JOIN kb_block c ON c.id = ? "
                     + "AND b.version_id = c.version_id WHERE b.seq BETWEEN c.seq - 2 AND c.seq + 2 ORDER BY b.seq", id);
+            case "LINE" -> db.rows("SELECT l.id FROM transcript_line l JOIN transcript_line c ON c.id = ? "
+                    + "AND l.meeting_id = c.meeting_id WHERE l.seq BETWEEN c.seq - 5 AND c.seq + 5 ORDER BY l.seq", id);
             default -> List.of(Db.map("id", id));
         };
         return rows.stream().map(row -> read(kind, Db.number(row, "id"), groupId))

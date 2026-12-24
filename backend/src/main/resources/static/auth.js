@@ -94,7 +94,13 @@ const Auth = (() => {
 
   async function ready() {
     if (!me) await load();
-    return me.authenticated ? me : login();
+    const user = me.authenticated ? me : await login();
+    // 普通成员只有个人待办，其他页面没有可用内容。
+    if (user.role === 'MEMBER' && !location.pathname.endsWith('/tasks.html')) {
+      location.replace('tasks.html');
+      return new Promise(() => {});
+    }
+    return user;
   }
 
   /** 与 fetch 相同，自动处理登录失效和 CSRF。 */

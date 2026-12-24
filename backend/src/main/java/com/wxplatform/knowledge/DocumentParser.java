@@ -31,10 +31,6 @@ import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -88,7 +84,7 @@ final class DocumentParser {
             case "docx" -> parser.word(file);
             case "pptx" -> parser.slides(file);
             case "pdf" -> parser.pdf(file);
-            case "md", "txt" -> parser.text(decode(Files.readAllBytes(file)));
+            case "md", "txt" -> parser.text(TextFiles.decode(Files.readAllBytes(file)));
             default -> throw new IOException("不支持的文件类型：" + extension);
         }
         return new Result(parser.blocks, parser.note);
@@ -200,7 +196,7 @@ final class DocumentParser {
     }
 
     private void csv(Path file) throws IOException {
-        String text = decode(Files.readAllBytes(file));
+        String text = TextFiles.decode(Files.readAllBytes(file));
         String first = text.lines().findFirst().orElse("");
         char delimiter = first.indexOf('\t') >= 0 ? '\t' : first.indexOf(',') < 0 && first.indexOf(';') >= 0 ? ';' : ',';
         CSVFormat format = CSVFormat.DEFAULT.builder().setDelimiter(delimiter).setIgnoreEmptyLines(false).get();
@@ -230,19 +226,6 @@ final class DocumentParser {
         } catch (java.io.UncheckedIOException | IllegalStateException e) {
             throw new IOException("CSV 格式不正确", e);
         }
-    }
-
-    /** UTF-8 解码失败时按 GB18030（兼容 GBK）处理。 */
-    static String decode(byte[] bytes) throws IOException {
-        for (Charset charset : List.of(StandardCharsets.UTF_8, Charset.forName("GB18030"))) {
-            try {
-                String text = charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-                return text.startsWith("\uFEFF") ? text.substring(1) : text;
-            } catch (CharacterCodingException e) {
-                // 尝试下一种编码。
-            }
-        }
-        throw new IOException("无法识别文字编码，请另存为 UTF-8");
     }
 
     // ---- 文档 ----

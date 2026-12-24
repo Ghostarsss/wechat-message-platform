@@ -123,6 +123,7 @@ public class RetrievalService {
                 + "SELECT 'VERSION', id FROM kb_version WHERE parse_status = 'PARSED' ORDER BY id");
         db.update("INSERT INTO search_change (object_type, object_id) "
                 + "SELECT 'CLAIM', id FROM wiki_claim WHERE status = 'CONFIRMED' ORDER BY id");
+        db.update("INSERT INTO search_change (object_type, object_id) SELECT 'LINE', id FROM transcript_line ORDER BY id");
     }
 
     @Scheduled(initialDelayString = "${app.worker-initial-delay-ms:5000}", fixedDelay = 1000)
@@ -160,6 +161,16 @@ public class RetrievalService {
     private void update(String type, long id) throws IOException {
         if (type.equals("VERSION")) {
             version(id);
+            return;
+        }
+        if (type.equals("LINE")) {
+            Evidence line = sources.read("LINE", id, null);
+            if (line == null) {
+                index.delete("LINE:" + id);
+            } else {
+                index.put(new Entry(line.key(), "LINE", List.of(), line.title(), line.text(),
+                        SourceReader.millis(line.at()), null));
+            }
             return;
         }
         if (type.equals("CLAIM")) {
