@@ -16,8 +16,12 @@ public class WercProperties {
     private String token = "";
     /** SSE or POLLING. */
     private String mode = "SSE";
+    /** Allow this backend to send approved outbox messages through WeRC. */
+    private boolean sendEnabled = false;
     /** Used only when no cursor row exists yet. */
     private long initialPosition = 0;
+    /** 来源安装实例。重装桌面端且消息位置从头开始时，换一个新名称。 */
+    private String sourceInstance = "default";
 
     private final Reconnect reconnect = new Reconnect();
     private final Polling polling = new Polling();
@@ -51,8 +55,12 @@ public class WercProperties {
     public void setToken(String token) { this.token = token; }
     public String getMode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
+    public boolean isSendEnabled() { return sendEnabled; }
+    public void setSendEnabled(boolean sendEnabled) { this.sendEnabled = sendEnabled; }
     public long getInitialPosition() { return initialPosition; }
     public void setInitialPosition(long initialPosition) { this.initialPosition = initialPosition; }
+    public String getSourceInstance() { return sourceInstance; }
+    public void setSourceInstance(String sourceInstance) { this.sourceInstance = sourceInstance; }
     public Reconnect getReconnect() { return reconnect; }
     public Polling getPolling() { return polling; }
     public Media getMedia() { return media; }

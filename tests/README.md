@@ -11,6 +11,11 @@
 | MessagePersistenceTest | 原始 JSON 保存、游标推进、重复投递去重、DB 失败回滚不推进游标、语音状态、附件元数据、重启续传 |
 | WercCollectorTest | Mock SSE：收消息、断线后从持久化游标重连、防重复订阅 |
 | AttachmentServiceTest | 附件下载落盘+元数据、失败保留消息并排重试、422 标记 UNSUPPORTED |
+| GroupAdminTest | 群、项目、归类筛选、暂停采集、身份有效期重叠、管理接口鉴权 |
+| OutboxTest | 审核流程、发送结果映射、临时失败重试、暂停的群不发送 |
+| AiReplyTest | @ 触发、延迟确认的 @、免审核、失败重试、AI Key 不外泄 |
+| ReportServiceTest | 日报时间范围、不重复生成、失败记录、定时判断 |
+| ArchiveTest | 清理预览与确认、清理后不重复入库、保留期、附件文件删除 |
 | ApiTest | ingest 鉴权与幂等、查询筛选、分页上限、API Token 鉴权、状态接口 |
 
 2026-12-14 实际运行结果：`mvn clean verify` 成功，**17 个测试全部通过**
@@ -18,6 +23,8 @@
 打包生成可执行 jar。`sql/schema.sql` 已在 MariaDB 10.11 上实际执行验证：
 建库建表成功、重复执行幂等、唯一键与外键生效（MySQL 8 本体未在此环境验证，
 脚本使用的是两者兼容的语法子集）。
+
+之后新增的测试（管理后台相关）尚未运行，请以实际执行结果为准。
 
 **注意：以上是 Mock/合成数据测试，不等于真实 WeRC 联调。**
 真实联调必须在装有微信 + WeRC 的 Windows 机器上按下面清单执行。

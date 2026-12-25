@@ -11,7 +11,10 @@
   「Bot 接入 → 启动并授权 Bot」后生成的连接配置里，与 `account_id`、地址一起提供。
 - 本项目需要 `messages:read`、`media:read`、`media:write`；自动语音转写额外需要 `operations:create`
   （media:write 用于触发 WeRC 下载并缓存附件本体，不发送任何消息）。
-  本项目不调用任何发送接口，不自动回复。
+  发送已批准的消息需要 `messages:send`、`operations:create`、`messages:execute`，只调用
+  `POST /api/v1/messages/send-text`，并携带固定的 `Idempotency-Key`。
+- `GET /api/v1/events/stream`（`events:read`）：收到 `receive.author_updated` 后，按
+  `payload.position` 重新读取该行，补全发送人和 `mentions`。
 
 ## 原生消息流（主通道）
 
@@ -86,7 +89,7 @@ GET /api/v1/messages/native?account_id={account_id}&after={position}&limit=100
 | --- | --- | --- |
 | 1 | 文字 | 正文入 `content_text` |
 | 3 | 图片 | 附件 IMAGE，POST+GET 下载 PNG |
-| 34 | 语音 | 只存原始记录，状态 `UNSUPPORTED_PENDING`，不下载不转写 |
+| 34 | 语音 | 附件 VOICE，GET 下载 WAV 后离线转写；WeRC 尚未缓存时返回 404，本项目短间隔重试 |
 | 37/42/48/50 | 好友请求/名片/位置/通话 | 存原始记录 |
 | 43 | 视频 | 附件 VIDEO，POST+GET 下载 MP4（≤16MiB） |
 | 47 | 表情 | 存原始记录（第一阶段不下载表情本体） |

@@ -30,8 +30,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -46,12 +47,14 @@ public class AttachmentService {
 
     private static final Logger log = LoggerFactory.getLogger(AttachmentService.class);
 
+    private static final int FAST_VOICE_RETRIES = 5;
+
     private final WercClient wercClient;
     private final WercProperties wercProperties;
     private final AppProperties appProperties;
     private final WxAttachmentMapper attachmentMapper;
     private final VoiceTranscriptionService voiceTranscriptionService;
-    private final ExecutorService downloadExecutor;
+    private final ScheduledExecutorService downloadExecutor;
     private final AtomicBoolean retryScanRunning = new AtomicBoolean(false);
 
     public AttachmentService(WercClient wercClient,
@@ -66,7 +69,7 @@ public class AttachmentService {
         this.voiceTranscriptionService = voiceTranscriptionService;
         // WeRC allows one media download at a time per profile (HTTP 429
         // otherwise), so downloads are serialized on a single thread.
-        this.downloadExecutor = Executors.newSingleThreadExecutor(r -> {
+        this.downloadExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "attachment-download");
             t.setDaemon(true);
             return t;
@@ -82,13 +85,15 @@ public class AttachmentService {
         if (attachmentId == null || !directDownloadAvailable()) {
             return;
         }
-        downloadExecutor.submit(() -> {
-            try {
-                downloadOne(attachmentId);
-            } catch (RuntimeException e) {
-                log.warn("attachment {} download attempt failed: {}", attachmentId, e.getMessage());
-            }
-        });
+        downloadExecutor.submit(() -> downloadQuietly(attachmentId));
+    }
+
+    private void downloadQuietly(Long attachmentId) {
+        try {
+            downloadOne(attachmentId);
+        } catch (RuntimeException e) {
+            log.warn("attachment {} download attempt failed: {}", attachmentId, e.getMessage());
+        }
     }
 
     private boolean directDownloadAvailable() {
@@ -107,14 +112,7 @@ public class AttachmentService {
             List<WxAttachment> due = attachmentMapper.selectDueForRetry(
                     LocalDateTime.now(), wercProperties.getMedia().getMaxRetries(), 20);
             for (WxAttachment attachment : due) {
-                downloadExecutor.submit(() -> {
-                    try {
-                        downloadOne(attachment.getId());
-                    } catch (RuntimeException e) {
-                        log.warn("attachment {} retry failed: {}",
-                                attachment.getId(), e.getMessage());
-                    }
-                });
+                downloadExecutor.submit(() -> downloadQuietly(attachment.getId()));
             }
         } finally {
             retryScanRunning.set(false);
@@ -152,22 +150,14 @@ public class AttachmentService {
             if (stored == null) {
                 throw new IllegalStateException("empty media response");
             }
-            attachment.setOriginalName(stored.originalName());
-            attachment.setExtension(stored.extension());
-            attachment.setSizeBytes(stored.sizeBytes());
-            attachment.setContentType(stored.contentType());
-            attachment.setStoragePath(stored.relativePath());
-            attachment.setSha256(stored.sha256());
-            attachment.setStatus("SUCCESS");
-            attachment.setLastError(null);
-            attachment.setNextRetryAt(null);
-            attachment.setUpdatedAt(LocalDateTime.now());
-            attachmentMapper.updateById(attachment);
+            if (!save(attachment, stored)) {
+                return false;
+            }
             log.info("attachment stored id={} kind={} position={} bytes={}",
                     attachment.getId(), attachment.getMediaKind(),
                     attachment.getPosition(), stored.sizeBytes());
             if ("VOICE".equals(attachment.getMediaKind())) {
-                voiceTranscriptionService.transcribeAsync(attachment.getPosition());
+                voiceTranscriptionService.transcribeAsync(attachment.getMessageId(), attachment.getPosition());
             }
             return true;
         } catch (RuntimeException e) {
@@ -176,15 +166,47 @@ public class AttachmentService {
         }
     }
 
+    /** 记录文件信息。语音同时排队转写。消息已被删除时丢弃文件并返回 false。 */
+    boolean save(WxAttachment attachment, StoredFile stored) {
+        attachment.setOriginalName(stored.originalName());
+        attachment.setExtension(stored.extension());
+        attachment.setSizeBytes(stored.sizeBytes());
+        attachment.setContentType(stored.contentType());
+        attachment.setStoragePath(stored.relativePath());
+        attachment.setSha256(stored.sha256());
+        attachment.setStatus("SUCCESS");
+        if ("VOICE".equals(attachment.getMediaKind())) {
+            attachment.setTranscriptStatus("PENDING");
+        }
+        attachment.setLastError(null);
+        attachment.setNextRetryAt(null);
+        attachment.setUpdatedAt(LocalDateTime.now());
+        if (attachmentMapper.updateById(attachment) == 0) {
+            discard(stored);
+            return false;
+        }
+        return true;
+    }
+
+    /** 采集端上传。已保存过的文件不重复写入。 */
+    public boolean receive(WxAttachment attachment, String name, String contentType, InputStream body) {
+        return save(attachment, storeUpload(attachment, name, contentType, body));
+    }
+
     private void recordFailure(WxAttachment attachment, RuntimeException e) {
-        boolean nonRetryable = e instanceof WercApiException api && !api.isRetryable();
+        recordFailure(attachment, e.getMessage() == null ? e.toString() : e.getMessage(),
+                e instanceof WercApiException api && !api.isRetryable());
+    }
+
+    void recordFailure(WxAttachment attachment, String message, boolean nonRetryable) {
         int retries = (attachment.getRetryCount() == null ? 0 : attachment.getRetryCount()) + 1;
         attachment.setRetryCount(retries);
         attachment.setStatus(nonRetryable ? "UNSUPPORTED" : "FAILED");
-        String message = e.getMessage() == null ? e.toString() : e.getMessage();
         attachment.setLastError(message.length() > 1000 ? message.substring(0, 1000) : message);
         if (!nonRetryable && retries < wercProperties.getMedia().getMaxRetries()) {
-            long delaySeconds = Math.min(3600L, 30L << Math.min(retries, 7));
+            // A new voice becomes readable a few seconds after its message.
+            long delaySeconds = "VOICE".equals(attachment.getMediaKind()) && retries <= FAST_VOICE_RETRIES
+                    ? 3L * retries : Math.min(3600L, 30L << Math.min(retries, 7));
             attachment.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
         } else {
             attachment.setNextRetryAt(null);
@@ -194,6 +216,13 @@ public class AttachmentService {
         log.warn("attachment download failed id={} kind={} position={} retry={} status={}: {}",
                 attachment.getId(), attachment.getMediaKind(), attachment.getPosition(),
                 retries, attachment.getStatus(), message);
+        // A new voice becomes readable a few seconds after its message; do not
+        // wait for the periodic scan during the first attempts.
+        if (!nonRetryable && "VOICE".equals(attachment.getMediaKind())
+                && retries <= FAST_VOICE_RETRIES && directDownloadAvailable()) {
+            downloadExecutor.schedule(() -> downloadQuietly(attachment.getId()),
+                    3L * retries, TimeUnit.SECONDS);
+        }
     }
 
     public record StoredFile(String originalName, String extension, long sizeBytes,
@@ -202,7 +231,7 @@ public class AttachmentService {
 
     /**
      * Stores an uploaded/downloaded body under
-     * storage/yyyy/MM/{account}/{position}-{kind}.{ext} with size limit,
+     * storage/yyyy/MM/{account}/m{messageId}-{kind}.{ext} with size limit,
      * filename sanitization and path-traversal protection. Used both for
      * direct WeRC downloads and collector uploads.
      */
@@ -260,6 +289,15 @@ public class AttachmentService {
         }
     }
 
+    /** The message was deleted while its body was being stored. */
+    public void discard(StoredFile stored) {
+        try {
+            Files.deleteIfExists(resolveStoredPath(stored.relativePath()));
+        } catch (IOException e) {
+            log.warn("cannot delete orphaned attachment file {}: {}", stored.relativePath(), e.toString());
+        }
+    }
+
     /** Same as {@link #storeStream} for a plain InputStream (collector upload). */
     public StoredFile storeUpload(WxAttachment attachment, String originalName,
                                   String contentType, InputStream input) {
@@ -302,6 +340,13 @@ public class AttachmentService {
         if (attachment == null) {
             throw new IllegalArgumentException("attachment not found");
         }
+        if ("SUCCESS".equals(attachment.getStatus())) {
+            // 文件已经保存，语音可以单独重新转写。
+            if ("VOICE".equals(attachment.getMediaKind()) && !"DONE".equals(attachment.getTranscriptStatus())) {
+                voiceTranscriptionService.restart(attachment.getMessageId(), attachment.getPosition());
+            }
+            return;
+        }
         attachment.setStatus("PENDING");
         attachment.setRetryCount(0);
         attachment.setNextRetryAt(null);
@@ -313,7 +358,8 @@ public class AttachmentService {
     private Path targetPath(WxAttachment attachment, String extension) {
         String month = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM"));
         String safeAccount = sanitizeSegment(attachment.getAccountId());
-        String fileName = attachment.getPosition() + "-"
+        // 用消息主键命名：重装桌面端后位置会重复，不能让新文件覆盖旧文件。
+        String fileName = "m" + attachment.getMessageId() + "-"
                 + attachment.getMediaKind().toLowerCase()
                 + (extension == null || extension.isBlank() ? "" : "." + extension);
         Path target = storageRoot().resolve(month).resolve(safeAccount)
@@ -337,14 +383,14 @@ public class AttachmentService {
         String name = firstNonBlank(fromHeader, attachment.getOriginalName());
         if (name == null) {
             String ext = resolveExtension(attachment, null);
-            name = attachment.getPosition() + "-" + attachment.getMediaKind().toLowerCase()
+            name = attachment.getMessageId() + "-" + attachment.getMediaKind().toLowerCase()
                     + (ext == null ? "" : "." + ext);
         }
         // Strip any directory part a sender may have embedded.
         name = name.replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).trim();
         if (name.isBlank() || name.equals(".") || name.equals("..")) {
-            name = attachment.getPosition() + "-" + attachment.getMediaKind().toLowerCase();
+            name = attachment.getMessageId() + "-" + attachment.getMediaKind().toLowerCase();
         }
         return name.length() > 255 ? name.substring(0, 255) : name;
     }

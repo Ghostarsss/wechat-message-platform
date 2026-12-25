@@ -3,7 +3,7 @@ package com.wxplatform;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,6 +30,8 @@ class ApiTest {
         jdbc.update("DELETE FROM wx_attachment");
         jdbc.update("DELETE FROM wx_message");
         jdbc.update("DELETE FROM wx_cursor");
+        jdbc.update("DELETE FROM wx_quarantine");
+        TestMessages.register(jdbc);
     }
 
     private String ingestBody(long position, String rawRow) {
@@ -47,13 +49,42 @@ class ApiTest {
                         .header("X-Ingest-Key", "test-ingest-key")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.inserted").value(true));
+                .andExpect(jsonPath("$.inserted").value(true))
+                .andExpect(jsonPath("$.outcome").value("STORED"));
         // Collector retry: same message again, no duplicate.
         mockMvc.perform(post("/api/ingest/messages")
                         .header("X-Ingest-Key", "test-ingest-key")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.inserted").value(false));
+                .andExpect(jsonPath("$.inserted").value(false))
+                .andExpect(jsonPath("$.outcome").value("DUPLICATE"));
+    }
+
+    @Test
+    void messagesOutsideTheRegisteredGroupsAreSkipped() throws Exception {
+        String other = TestMessages.text(310, "私聊").replace("group1@chatroom", "wxid_friend");
+        mockMvc.perform(post("/api/ingest/messages").header("X-Ingest-Key", "test-ingest-key")
+                        .contentType(MediaType.APPLICATION_JSON).content(ingestBody(310, other)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("SKIPPED"));
+        mockMvc.perform(get("/api/messages").header("X-Api-Token", "test-api-token"))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void oneBadMessageIsQuarantinedAndTheNextIsStored() throws Exception {
+        String bad = TestMessages.text(311, "超长").replace("9007199254741999", "9".repeat(80));
+        mockMvc.perform(post("/api/ingest/messages").header("X-Ingest-Key", "test-ingest-key")
+                        .contentType(MediaType.APPLICATION_JSON).content(ingestBody(311, bad)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("QUARANTINED"));
+        mockMvc.perform(post("/api/ingest/messages").header("X-Ingest-Key", "test-ingest-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ingestBody(312, TestMessages.text(312, "正常"))))
+                .andExpect(jsonPath("$.outcome").value("STORED"));
+        mockMvc.perform(get("/api/admin/quarantine").header("X-Api-Token", "test-api-token"))
+                .andExpect(jsonPath("$[0].reason").value("STORE_FAILED"))
+                .andExpect(jsonPath("$[0].groupName").value("测试群"));
     }
 
     @Test

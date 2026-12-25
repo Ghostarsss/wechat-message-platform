@@ -1,10 +1,10 @@
-# WeRC → Spring Boot 微信群消息采集系统（第一阶段）
+# WeRC → Spring Boot 微信群消息平台
 
 通过 WeRC 采集微信群消息，实时传输到 Spring Boot 后端，保存消息、原始 JSON
 和附件到 MySQL + 本地磁盘，为后续客户分类、项目归档、知识库 RAG、AI 分析
 和人工审核提供数据基础。
 
-本阶段只做**采集与持久化**：不发送微信消息、不自动回复、不接大模型。
+在采集与持久化之上，平台提供管理后台，说明见 [docs/admin.md](docs/admin.md)。
 
 ## 功能
 
@@ -21,6 +21,16 @@
 - REST 查询 API：分页、群聊/发送人/类型/时间/关键字筛选、详情、附件、下载。
 - 内置管理页面：消息总览、采集状态、组合筛选、消息详情、附件预览/下载、
   原始 JSON 查看与失败附件重试。
+- 管理后台：群与项目、成员身份、消息归类和操作记录。
+- 审核发送：消息经管理员批准后由 WeRC 发出，默认关闭。
+- AI 助手：有人 @ 机器人时根据群聊内容生成回复，默认需要审核。
+- 归档清理：按群设置保留天数，或预览后清理现有归档。默认永久保留。
+- 日报周报：定时或手动总结各群消息，只在后台查看。
+- 资料与检索：解析群文件和上传的资料，管理版本，比较表格变化，在本机检索原话和文件。群回复附依据。
+- 项目结论：AI 整理候选，管理员确认后生效，原文失效时自动停用。
+- 会议与待办：导入逐字稿，整理纪要和待办，由本人确认。
+- 邮件：只读收取支持 IMAP 的邮箱。
+- 自动提醒：表格更新比较和关键词提醒。
 - 跨机器模式：Windows 独立采集客户端订阅本机 WeRC，再通过 HTTPS 推送到
   Linux 服务器（带鉴权、去重、重试、本地位置文件续传），
   不需要把 WeRC 本机 API 暴露到公网。
@@ -36,10 +46,8 @@
 
 ### 首次进入
 
-1. 点击页面右上角「API Token」。
-2. 输入启动后端时配置的 `APP_API_TOKEN`，保存后页面会自动加载数据。
-3. Token 只保存在当前浏览器的本地存储中；不要在公共电脑上保存，也不要
-   将 Token 截图或发送给他人。更换 Token 后，在页面重新设置即可。
+1. 按提示填写启动后端时配置的 `APP_API_TOKEN`，设置登录名和密码，创建首个管理员。
+2. 之后用账号密码登录。详见 [docs/admin.md](docs/admin.md)。
 
 ### 日常查看
 
@@ -65,9 +73,9 @@
 
 ```
 wechat-message-platform/
-├── backend/        Spring Boot 3 后端（Java 17，Web + WebFlux WebClient，
+├── backend/        Spring Boot 后端（Java 21，Web + WebFlux WebClient，
 │                   MyBatis-Plus，MySQL 8；内置管理页面静态资源）
-├── collector/      跨机器模式的独立采集客户端（纯 JDK 17，零依赖）
+├── collector/      跨机器模式的 Windows 采集端（自动构建打包，使用者不需要装 Java）
 ├── frontend/       管理页面说明（页面由后端内置提供）
 ├── sql/            MySQL 建库建表脚本 schema.sql
 ├── scripts/        启动、采集客户端、WeRC 连通性验证脚本（Windows/Linux）
@@ -80,7 +88,7 @@ wechat-message-platform/
 
 ## 快速开始（同机直连：Windows + WeRC + 后端 + MySQL）
 
-前置：JDK 17+、MySQL 8、微信已登录、WeRC 已安装。
+前置：JDK 21+、MySQL 8、微信已登录、WeRC 已安装。
 
 1. 初始化数据库：
 
@@ -89,7 +97,7 @@ wechat-message-platform/
    ```
 
 2. 在 WeRC 桌面端打开「Bot 接入」，启动并授权 Bot，复制生成的连接配置
-   （地址、`account_id`、令牌）。令牌需要 `messages:read`、`media:read`、
+   （地址、`account_id`、令牌）。令牌需要 `messages:read`、`events:read`、`media:read`、
    `media:write` 权限（语音专用读取使用 `media:read`，其他媒体准备下载使用 `media:write`）。
 
 3. 设置环境变量（PowerShell 示例；完整配置见 `config/application-example.yml`）：
@@ -123,7 +131,7 @@ wechat-message-platform/
    `DB_PASSWORD`，`docker compose up -d --build`，并置于 HTTPS 反向代理之后。
 2. Windows：复制 `config/collector.properties.example` 为
    `collector/collector.properties` 并填好 WeRC 与服务器配置，
-   运行 `scripts\run-collector.bat`。
+   运行打包好的 `WechatCollector.exe`，步骤见 docs/deployment.md。
 
 详见 `docs/deployment.md`。不要让 Linux 服务器直接访问 Windows 的
 127.0.0.1，也不要把 WeRC 的 5031 端口映射到公网。
@@ -138,9 +146,16 @@ wechat-message-platform/
 | `WERC_ACCOUNT_ID` / `WERC_TOKEN` | Bot 连接配置，必填（直连模式） | 空 |
 | `WERC_MODE` | SSE 或 POLLING | SSE |
 | `WERC_INITIAL_POSITION` | 首次运行起始 position（之后以 DB 游标为准） | 0 |
+| `WERC_SOURCE_INSTANCE` | 来源安装实例，重装桌面端后换新名称 | default |
+| `APP_TIME_ZONE` | 业务时区 | Asia/Shanghai |
+| `APP_LIVE_WINDOW_SECONDS` | 超过该秒数才收到的消息不触发回复 | 180 |
+| `APP_COOKIE_SECURE` | 登录 Cookie 只走 HTTPS；必须用 http://内网IP 时设 false | true |
 | `WERC_MEDIA_DOWNLOAD` | 是否下载附件本体 | true |
 | `APP_STORAGE_DIR` | 附件本体目录 | ./data/attachments |
-| `WERC_TOKEN` 所需权限 | 自动语音转写额外需要 `operations:create` 与 `media:read` | — |
+| `APP_INDEX_DIR` | 检索目录，只能由一个后端进程使用。删除后从数据库重建，不需要备份 | ./data/index |
+| `APP_SECRET_KEY` / `APP_SECRET_FILE` | 加密 AI Key 的密钥（32 字节 Base64）或密钥文件 | 空 / `./data/secret/ai-config.key` |
+| `WERC_SEND_ENABLED` | 直连模式下发送已批准的消息，令牌需要 `messages:send`、`operations:create`、`messages:execute` | `false` |
+| `WERC_TOKEN` 所需权限 | 补全发送人和 @ 对象需要 `events:read`；自动语音转写额外需要 `operations:create` 与 `media:read` | — |
 | `APP_API_TOKEN` | 查询 API 鉴权（X-Api-Token），对外服务必填 | 空 |
 | `APP_INGEST_KEY` | 采集客户端推送鉴权（X-Ingest-Key） | 空（ingest 禁用） |
 | `SERVER_PORT` | 后端端口 | 8080 |
@@ -154,11 +169,19 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
 | `GET /api/health` | 健康检查 |
 | `GET /api/collector/status` | 采集状态、已持久化 position、最近错误 |
 | `GET /api/conversations` | 会话列表与消息数 |
-| `GET /api/messages?page&size&conversationId&senderId&messageType&keyword&from&to` | 分页查询 |
+| `GET /api/messages?page&size&conversationId&senderId&messageType&keyword&projectId&from&to` | 分页查询 |
 | `GET /api/messages/{id}` | 消息详情（含原始 JSON） |
 | `GET /api/messages/{id}/attachments` | 消息附件列表 |
 | `GET /api/attachments/{id}/download` | 下载附件本体 |
 | `POST /api/attachments/{id}/retry` | 手动重试附件下载 |
+| `/api/admin/groups`、`/api/admin/projects`、`/api/admin/members`、`/api/admin/roles` | 群、项目、成员与身份管理 |
+| `GET/PUT /api/admin/messages/{id}/projects` | 查看、修改消息所属项目 |
+| `/api/admin/ai`、`POST /api/admin/ai/test` | AI 设置、回复任务和连接测试 |
+| `/api/admin/reports`、`POST /api/admin/reports/run` | 报告设置、列表和立即生成 |
+| `PUT /api/admin/groups/{id}/retention`、`GET /api/admin/groups/{id}/purge-plan`、`POST /api/admin/groups/{id}/purge` | 保留期、清理预览和清理 |
+| `/api/admin/outbox` | 待发送消息：新建、审核、重试 |
+| `GET /api/admin/audit` | 最近的操作记录 |
+| `GET /api/ingest/outbox/next`、`POST /api/ingest/outbox/{id}/result` | 采集端领取待发送消息并回报结果 |
 | `POST /api/ingest/messages` | 采集客户端推送消息（X-Ingest-Key） |
 | `POST /api/ingest/attachments` | 采集客户端上传附件本体（X-Ingest-Key） |
 
@@ -172,21 +195,26 @@ Token 和密钥只从环境变量/配置读取，不硬编码、不写日志。
   sha256、状态、重试信息）；本体在 `APP_STORAGE_DIR` 下按
   `yyyy/MM/{account}/{position}-{kind}.{ext}` 保存。
 
-建表脚本：`sql/schema.sql`（幂等，可重复执行）。
+- `wx_group`、`wx_project`、`wx_group_project`、`wx_member`、`wx_project_role`、
+  `wx_message_project`：群、项目、成员身份与消息归类。
+- `wx_ai_reply_job`：待生成的 AI 回复任务。
+- `wx_file_deletion`：等待从磁盘删除的附件文件。
+- `wx_report`：日报和周报。
+- `wx_outbox`：待发送消息及审核、发送结果。
+- `wx_setting`、`wx_audit_event`：后台设置与操作记录。
+
+建表脚本：`sql/schema.sql`（幂等，可重复执行）。升级后请重新执行一次。
 
 ## 测试与联调状态
 
-自动化测试（H2 + Mock SSE，不需要真实 WeRC）：
+自动化测试（测试用 MySQL 8.4 容器 + 模拟的 WeRC，需要 Docker，不需要真实 WeRC）。每次推送后由 GitHub Actions 运行：
 
 ```bash
-cd backend && ./mvnw test
+cd backend && mvn verify
 ```
 
 覆盖解析、去重、游标事务、断线重连、附件失败重试、ingest 鉴权幂等、
 查询筛选等，清单见 `tests/README.md`。
-2026-12-14 实际结果：`mvn clean verify` 成功，17 个测试全部通过；
-`sql/schema.sql` 已在 MariaDB 10.11 上实际执行验证（建表、幂等重跑、
-唯一键与外键），MySQL 8 本体与 Docker Compose 未在此环境验证。
 
 **真实 WeRC 联调需要在装有微信 + WeRC 的 Windows 机器上按
 `tests/README.md` 的清单人工执行**；Mock 测试通过不等于真实联调通过。
@@ -196,7 +224,7 @@ cd backend && ./mvnw test
 
 ## 安全说明
 
-- 只采集、只存储；不发送消息、不自动回复、不修改 WeRC 或微信客户端。
+- 发送默认关闭；开启后只发送已批准的消息。只有关闭“AI 回复需要审核”时，AI 回复才会自动批准。不修改 WeRC 或微信客户端。
 - WeRC API 只监听本机回环，不要映射到公网；后端对外服务必须设置
   `APP_API_TOKEN`/`APP_INGEST_KEY` 并走 HTTPS。
 - 附件文件名与存储路径做清洗和防穿越校验，下载接口只按附件 ID 读取。

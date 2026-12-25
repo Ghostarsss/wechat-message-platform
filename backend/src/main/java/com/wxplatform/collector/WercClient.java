@@ -1,8 +1,9 @@
 package com.wxplatform.collector;
 
 import com.wxplatform.config.WercProperties;
+import com.wxplatform.media.VoiceTranscriptionService;
 import org.springframework.core.ParameterizedTypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -23,8 +24,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thin client for the WeRC local HTTP API. Only read endpoints are used:
- * this platform never sends WeChat messages.
+ * Thin client for the WeRC local HTTP API. Sending uses messages/send-text
+ * and messages/send/quote, only for messages approved in the outbox.
  *
  * Contract (WeRC docs/bot-client.md + contracts/openapi.json):
  * <ul>
@@ -71,6 +72,21 @@ public class WercClient {
                         .queryParam("after", after)
                         .build())
                 .header("Last-Event-ID", Long.toString(after))
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+                });
+    }
+
+    /** Product events, e.g. receive.author_updated. Needs events:read. */
+    public Flux<ServerSentEvent<String>> streamEvents(long after) {
+        return webClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/v1/events/stream")
+                        .queryParam("account_id", properties.getAccountId())
+                        .queryParam("after", after)
+                        .build())
                 .accept(MediaType.TEXT_EVENT_STREAM)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, this::toError)
@@ -185,7 +201,9 @@ public class WercClient {
                             response.headers().contentType().orElse(null),
                             response.headers().contentLength().orElse(-1L));
                     if (response.statusCode().isError()) {
-                        return toError(response).flatMap(Mono::error);
+                        // WeRC caches received voices in the background a few
+                        // seconds after the message, so 404 means "not yet".
+                        return toError(response, true).flatMap(Mono::error);
                     }
                     MediaDownload download = new MediaDownload(
                             response.headers().asHttpHeaders(),
@@ -211,10 +229,10 @@ public class WercClient {
                     JsonNode models = status.path("models");
                     if (!status.path("available").asBoolean(false)
                             || !models.isArray() || models.isEmpty()) {
-                        return Mono.error(new IllegalStateException(
+                        return Mono.error(new VoiceTranscriptionService.AsrUnavailableException(
                                 "WeChatBot 离线语音识别不可用或尚未安装模型"));
                     }
-                    String model = models.get(0).asText();
+                    String model = models.get(0).asString();
                     Map<String, Object> body = Map.of(
                             "account_id", properties.getAccountId(),
                             "source", Map.of("kind", "received", "position", position),
@@ -229,9 +247,45 @@ public class WercClient {
                             .onStatus(HttpStatusCode::isError, this::toError)
                             .bodyToMono(JsonNode.class)
                             .timeout(Duration.ofMinutes(11))
-                            .map(result -> result.path("text").asText(""));
+                            .map(result -> result.path("text").asString(""));
                 })
                 .timeout(Duration.ofMinutes(12));
+    }
+
+    public record SendReply(int status, String body) {
+    }
+
+    /**
+     * Send one approved text or quote. WeRC treats a repeated Idempotency-Key as the
+     * same task and returns its state, so a retry never sends twice. HTTP
+     * errors are returned, not thrown; only connection problems throw.
+     */
+    public Mono<SendReply> send(String path, String idempotencyKey, String requestBody) {
+        return webClient.post()
+                .uri(path)
+                .header("Idempotency-Key", idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(requestBody)
+                .exchangeToMono(WercClient::toReply)
+                .timeout(Duration.ofSeconds(30));
+    }
+
+    /** 读取发送任务的状态。reconcile 让 WeRC 先向微信回查，用于结果未知的任务。 */
+    public Mono<SendReply> sendStatus(String operationId, boolean reconcile) {
+        Mono<SendReply> reply = reconcile
+                ? webClient.post().uri("/api/v1/outbox/{id}/reconcile", operationId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("account_id", properties.getAccountId()))
+                        .exchangeToMono(WercClient::toReply)
+                : webClient.get().uri(uri -> uri.path("/api/v1/outbox/{id}")
+                                .queryParam("account_id", properties.getAccountId()).build(operationId))
+                        .exchangeToMono(WercClient::toReply);
+        return reply.timeout(Duration.ofSeconds(30));
+    }
+
+    private static Mono<SendReply> toReply(ClientResponse response) {
+        return response.bodyToMono(String.class).defaultIfEmpty("")
+                .map(body -> new SendReply(response.statusCode().value(), body));
     }
 
     private static String maskAccount(String accountId) {
@@ -251,6 +305,10 @@ public class WercClient {
     }
 
     private Mono<? extends Throwable> toError(ClientResponse response) {
+        return toError(response, false);
+    }
+
+    private Mono<? extends Throwable> toError(ClientResponse response, boolean notFoundRetryable) {
         int status = response.statusCode().value();
         return response.bodyToMono(String.class)
                 .defaultIfEmpty("")
@@ -260,7 +318,7 @@ public class WercClient {
                     // WeRC docs; 401/403 will not heal by fast retrying either,
                     // but the collector still retries slowly in case the user
                     // re-authorizes. 429 = another media download in progress.
-                    boolean retryable = status != 422 && status != 404;
+                    boolean retryable = status != 422 && (status != 404 || notFoundRetryable);
                     return new WercApiException(status,
                             "WeRC HTTP " + status + ": " + snippet, retryable);
                 });

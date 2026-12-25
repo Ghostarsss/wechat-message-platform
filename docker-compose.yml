@@ -15,7 +15,6 @@ services:
       - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${DB_PASSWORD:-change-me}"]
@@ -41,16 +40,31 @@ services:
       WERC_BASE_URL: ${WERC_BASE_URL:-http://127.0.0.1:5031}
       WERC_ACCOUNT_ID: ${WERC_ACCOUNT_ID:-}
       WERC_TOKEN: ${WERC_TOKEN:-}
+      WERC_SEND_ENABLED: ${WERC_SEND_ENABLED:-false}
       APP_API_TOKEN: ${APP_API_TOKEN:-}
       APP_INGEST_KEY: ${APP_INGEST_KEY:-}
+      # 仅当必须用 http://内网IP 访问网页时设为 false
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
+      # 前面有 Nginx/Caddy 等 HTTPS 代理时设为 framework
+      FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
+      # 业务时区，决定写入和显示的本地时间
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Asia/Shanghai}
       APP_STORAGE_DIR: /app/data/attachments
+      # 检索目录只能由一个后端实例使用，删除后会从数据库重建
+      APP_INDEX_DIR: /app/data/index
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      APP_SECRET_FILE: /app/data/secret/ai-config.key
     ports:
       - "8080:8080"
     volumes:
       - attachments:/app/data/attachments
+      - search-index:/app/data/index
+      - app-secret:/app/data/secret
       - backend-logs:/app/logs
 
 volumes:
   mysql-data:
   attachments:
+  search-index:
+  app-secret:
   backend-logs:

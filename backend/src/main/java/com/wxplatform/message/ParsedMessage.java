@@ -26,6 +26,7 @@ public record ParsedMessage(
         String contentText,
         String rawJson,
         java.time.LocalDateTime messageTime,
+        MessageTime occurred,
         String processingStatus,
         AttachmentHint attachment
 ) {

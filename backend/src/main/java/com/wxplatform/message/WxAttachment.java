@@ -1,6 +1,8 @@
 package com.wxplatform.message;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -26,11 +28,21 @@ public class WxAttachment {
     /** PENDING / SUCCESS / FAILED / UNSUPPORTED */
     private String status;
     private Integer retryCount;
+    // 重试成功后要能清空，默认策略会跳过 null。
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime nextRetryAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String lastError;
+    /** 语音转写：PENDING / DONE / FAILED / UNAVAILABLE */
+    private String transcriptStatus;
+    private String transcriptError;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    public String getTranscriptStatus() { return transcriptStatus; }
+    public void setTranscriptStatus(String transcriptStatus) { this.transcriptStatus = transcriptStatus; }
+    public String getTranscriptError() { return transcriptError; }
+    public void setTranscriptError(String transcriptError) { this.transcriptError = transcriptError; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getMessageId() { return messageId; }

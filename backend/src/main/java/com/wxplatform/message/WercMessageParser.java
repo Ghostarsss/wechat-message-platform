@@ -1,14 +1,9 @@
 package com.wxplatform.message;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
-
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 
 /**
  * Parses one WeRC native message row into a {@link ParsedMessage}.
@@ -41,11 +36,11 @@ public class WercMessageParser {
         JsonNode root;
         try {
             root = objectMapper.readTree(rawJson);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("WeRC message is not valid JSON", e);
+        } catch (JacksonException e) {
+            throw new MessageFormatException("WeRC message is not valid JSON");
         }
         if (root == null || !root.isObject()) {
-            throw new IllegalArgumentException("WeRC message JSON must be an object");
+            throw new MessageFormatException("WeRC message JSON must be an object");
         }
 
         JsonNode payload = root.path("payload");
@@ -88,7 +83,7 @@ public class WercMessageParser {
         String senderSource = text(author, "source");
 
         String contentText = extractContentText(root, message, messageType);
-        LocalDateTime messageTime = parseObservedAt(text(payload, "observed_at"));
+        MessageTime occurred = MessageTime.of(text(payload, "observed_at"));
         String processingStatus = "STORED";
         ParsedMessage.AttachmentHint attachment = attachmentHint(root, messageType, appSubtype);
 
@@ -103,7 +98,8 @@ public class WercMessageParser {
                 appSubtype,
                 contentText,
                 rawJson,
-                messageTime,
+                MessageTime.toLocal(occurred.utc()),
+                occurred,
                 processingStatus,
                 attachment);
     }
@@ -143,7 +139,7 @@ public class WercMessageParser {
                 return new ParsedMessage.AttachmentHint("IMAGE", name, extension, size);
             case 34:
                 return new ParsedMessage.AttachmentHint("VOICE",
-                        firstNonBlank(name, "voice-" + root.path("position").asText("unknown") + ".wav"),
+                        firstNonBlank(name, "voice-" + root.path("position").asString("unknown") + ".wav"),
                         firstNonBlank(extension, "wav"), size);
             case 43:
             case 62:
@@ -162,32 +158,11 @@ public class WercMessageParser {
         }
     }
 
-    private LocalDateTime parseObservedAt(String observedAt) {
-        if (observedAt == null || observedAt.isBlank()) {
-            return null;
-        }
-        try {
-            return OffsetDateTime.parse(observedAt)
-                    .atZoneSameInstant(ZoneId.systemDefault())
-                    .toLocalDateTime();
-        } catch (RuntimeException ignored) {
-            // fall through to local formats
-        }
-        for (String pattern : new String[]{"yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"}) {
-            try {
-                return LocalDateTime.parse(observedAt, DateTimeFormatter.ofPattern(pattern));
-            } catch (RuntimeException ignored) {
-                // try next
-            }
-        }
-        return null;
-    }
-
     private static String text(JsonNode node, String field) {
         if (node == null || !node.hasNonNull(field)) {
             return null;
         }
-        String value = node.get(field).asText();
+        String value = node.get(field).asString();
         return value == null || value.isBlank() ? null : value;
     }
 

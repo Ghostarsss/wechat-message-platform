@@ -10,7 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -47,7 +47,7 @@ class WercCollectorTest {
     @Autowired
     JdbcTemplate jdbc;
 
-    @MockBean
+    @MockitoBean
     WercClient wercClient;
 
     @BeforeEach
@@ -55,6 +55,8 @@ class WercCollectorTest {
         jdbc.update("DELETE FROM wx_attachment");
         jdbc.update("DELETE FROM wx_message");
         jdbc.update("DELETE FROM wx_cursor");
+        jdbc.update("DELETE FROM wx_quarantine");
+        TestMessages.register(jdbc);
     }
 
     @AfterEach
@@ -85,10 +87,16 @@ class WercCollectorTest {
                         .concatWith(Flux.error(new RuntimeException("connection reset")));
             }
             secondConnect.countDown();
-            return Flux.just(ServerSentEvent.<String>builder()
+            // 与真实 WeRC 一致：从请求的位置之后补发。断开前已推送但还没入库的
+            // 消息会丢弃，只能靠补发找回。
+            return Flux.range(501, 2).filter(position -> position > after)
+                    .map(position -> ServerSentEvent.<String>builder()
+                            .id(Integer.toString(position)).event("message.received")
+                            .data(TestMessages.text(position, "补发")).build())
+                    .concatWith(Flux.just(ServerSentEvent.<String>builder()
                             .event("receive.status")
                             .data("{\"epoch\":\"e2\",\"gaps\":0,\"dropped\":0}")
-                            .build())
+                            .build()))
                     .concatWith(Flux.never());
         });
 
@@ -100,9 +108,11 @@ class WercCollectorTest {
 
         assertTrue(secondConnect.await(15, TimeUnit.SECONDS),
                 "collector should reconnect after stream failure");
-        // Give the second subscription a moment to settle.
-        Thread.sleep(300);
-        assertEquals(List.of(0L, 502L), connectAfterValues);
+        for (int i = 0; i < 50 && persistence.currentCursor("acct_test", 0) < 502; i++) {
+            Thread.sleep(100);
+        }
+        assertEquals(2, connectAfterValues.size());
+        assertEquals(0L, connectAfterValues.get(0));
         assertEquals(2, messageMapper.selectCount(null));
         assertEquals(502, persistence.currentCursor("acct_test", 0));
         assertEquals("CONNECTED", collector.status().state());

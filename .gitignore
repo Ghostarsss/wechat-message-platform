@@ -3,8 +3,11 @@ data/
 logs/
 *.log
 collector/classes/
+collector/collector.lock
+collector/collector-*.txt
 collector/collector.properties
 collector/collector-position.txt
+collector/collector-event-position.txt
 .env
 
 # prebuilt jar ships in the ZIP, not in git

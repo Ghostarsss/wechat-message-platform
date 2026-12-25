@@ -1,6 +1,6 @@
 package com.wxplatform;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.wxplatform.message.ParsedMessage;
 import com.wxplatform.message.WercMessageParser;
 import org.junit.jupiter.api.Test;
@@ -42,10 +42,10 @@ class WercMessageParserTest {
     }
 
     @Test
-    void voiceIsKeptAsUnsupportedPending() {
+    void voiceIsStoredWithVoiceAttachment() {
         ParsedMessage voice = parser.parse(TestMessages.voice(105), null, null);
-        assertEquals("UNSUPPORTED_PENDING", voice.processingStatus());
-        assertNull(voice.attachment());
+        assertEquals("STORED", voice.processingStatus());
+        assertEquals("VOICE", voice.attachment().mediaKind());
     }
 
     @Test
