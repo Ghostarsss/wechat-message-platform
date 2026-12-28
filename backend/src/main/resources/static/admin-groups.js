@@ -2,10 +2,13 @@
 Admin.addTab({
   id: 'groups', title: '群与项目',
   async render() {
-    const {h, api, run, field, checklist, form, panel, table, time, tag, button} = Admin;
-    const [groups, found, projects] = await Promise.all([
-      api('/api/admin/groups'), api('/api/admin/groups/candidates'), api('/api/admin/projects')]);
+    const {h, api, run, notice, field, checklist, form, panel, table, time, tag, button} = Admin;
+    const [groups, found, projects, status] = await Promise.all([
+      api('/api/admin/groups'), api('/api/admin/groups/candidates'), api('/api/admin/projects'),
+      api('/api/collector/status')]);
     const candidates = found.items;
+    // 本机直连时，正在采集的账号才是权威值；旧候选记录可能来自换账号之前。
+    const liveAccount = status && status.accountId ? status.accountId : '';
     const projectOptions = projects.map(p => ({value: p.id, label: p.name + '（' + p.code + '）'}));
 
     const code = h('input', {required: true, maxLength: 80, placeholder: 'YARD-2026-01'});
@@ -13,13 +16,17 @@ Admin.addTab({
     const projectForm = form('创建项目', [field('项目代号', code), field('项目名称', name)],
       () => api('/api/admin/projects', 'POST', {code: code.value, name: name.value}), '项目已创建');
 
-    const account = h('input', {required: true, maxLength: 128, value: candidates[0]?.accountId || groups[0]?.accountId || ''});
+    const account = h('input', {required: true, maxLength: 128,
+      value: liveAccount || groups[0]?.accountId || candidates[0]?.accountId || ''});
     const conversation = h('input', {required: true, maxLength: 191, placeholder: 'xxx@chatroom'});
     const groupName = h('input', {required: true, maxLength: 255});
     const days = h('input', {type: 'number', min: 1, max: 3650});
     const linked = checklist(projectOptions);
     const groupForm = form('登记群聊', [
-      field('WeRC 账号 ID', account), field('群 ID', conversation), field('群名称', groupName),
+      field('WeRC 账号 ID', account, liveAccount
+        ? '已填入当前正在采集的账号。换过账号后不要再用旧账号登记，否则消息会被跳过。'
+        : '本机没有在采集时，可手动填写 WeRC 提供的账号 ID。'),
+      field('群 ID', conversation), field('群名称', groupName),
       field('保留天数', days, '留空表示永久保留。填写后，超过天数的消息和附件会被自动删除。'),
       h('div', {class: 'wide'}, h('p', {class: 'hint'}, '关联项目'), linked.node)
     ], () => api('/api/admin/groups', 'POST', {
@@ -29,8 +36,14 @@ Admin.addTab({
 
     const candidateTable = table(['群 ID', '登记前已保存', '最近消息', ''], candidates.map(c => [
       c.conversationId, String(c.messageCount), time(c.lastSeenAt), button('填入登记表单', () => {
-        account.value = c.accountId;
         conversation.value = c.conversationId;
+        if (liveAccount && c.accountId && c.accountId !== liveAccount) {
+          // 候选可能来自换账号之前的旧记录，不能直接盖掉当前采集账号。
+          account.value = liveAccount;
+          notice('这个候选是用旧账号 ' + c.accountId + ' 记录的，账号已按当前采集账号填入，请核对这个群在当前账号下可见。');
+        } else {
+          account.value = c.accountId || account.value;
+        }
         groupName.focus();
       })]), '没有待登记的群。');
     const discovery = button(found.discoveryEnabled ? '关闭发现新群' : '开启发现新群', e => run(
