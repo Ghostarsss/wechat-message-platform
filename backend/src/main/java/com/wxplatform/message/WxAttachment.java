@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
@@ -38,11 +39,16 @@ public class WxAttachment {
     private String transcriptError;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    /** 软删除时间。非空时查询、下载和待处理任务默认排除，文件保留。 */
+    @TableLogic(value = "null", delval = "now()")
+    private LocalDateTime deletedAt;
 
     public String getTranscriptStatus() { return transcriptStatus; }
     public void setTranscriptStatus(String transcriptStatus) { this.transcriptStatus = transcriptStatus; }
     public String getTranscriptError() { return transcriptError; }
     public void setTranscriptError(String transcriptError) { this.transcriptError = transcriptError; }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getMessageId() { return messageId; }

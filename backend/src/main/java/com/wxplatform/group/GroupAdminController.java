@@ -62,8 +62,8 @@ public class GroupAdminController {
                 "SELECT c.account_id, c.conversation_id, SUM(c.saved_total) AS message_count, "
                         + "SUM(c.seen_total) AS seen_count, MAX(c.last_at) AS last_seen_at FROM ("
                         + "SELECT account_id, conversation_id, COUNT(*) AS saved_total, 0 AS seen_total, "
-                        + "MAX(message_time) AS last_at FROM wx_message "
-                        + "WHERE conversation_id LIKE '%@chatroom' GROUP BY account_id, conversation_id "
+                        + "MAX(message_time) AS last_at FROM wx_message WHERE deleted_at IS NULL "
+                        + "AND conversation_id LIKE '%@chatroom' GROUP BY account_id, conversation_id "
                         + "UNION ALL SELECT account_id, conversation_id, 0, seen_count, last_seen_at "
                         + "FROM wx_group_candidate) c "
                         + "WHERE NOT EXISTS (SELECT 1 FROM wx_group g WHERE g.account_id = c.account_id "
@@ -145,7 +145,8 @@ public class GroupAdminController {
     public List<Map<String, Object>> projects() {
         return db.rows("SELECT p.id, p.code, p.name, "
                 + "(SELECT COUNT(*) FROM wx_group_project gp WHERE gp.project_id = p.id) AS group_count, "
-                + "(SELECT COUNT(*) FROM wx_message_project mp WHERE mp.project_id = p.id) AS message_count "
+                + "(SELECT COUNT(*) FROM wx_message_project mp JOIN wx_message m ON m.id = mp.message_id "
+                + "WHERE mp.project_id = p.id AND mp.deleted_at IS NULL AND m.deleted_at IS NULL) AS message_count "
                 + "FROM wx_project p ORDER BY p.name, p.id");
     }
 
@@ -168,13 +169,13 @@ public class GroupAdminController {
         return Db.map(
                 "assigned", db.rows("SELECT p.id, p.code, p.name FROM wx_project p "
                         + "JOIN wx_message_project mp ON mp.project_id = p.id "
-                        + "WHERE mp.message_id = ? ORDER BY p.name, p.id", messageId),
+                        + "WHERE mp.message_id = ? AND mp.deleted_at IS NULL ORDER BY p.name, p.id", messageId),
                 "available", db.rows("SELECT p.id, p.code, p.name FROM wx_project p "
                         + "JOIN wx_group_project gp ON gp.project_id = p.id "
                         + "JOIN wx_group g ON g.id = gp.group_id "
                         + "JOIN wx_message m ON m.account_id = g.account_id "
                         + "AND m.conversation_id = g.conversation_id "
-                        + "WHERE m.id = ? ORDER BY p.name, p.id", messageId));
+                        + "WHERE m.id = ? AND m.deleted_at IS NULL ORDER BY p.name, p.id", messageId));
     }
 
     /** Replace the projects a message belongs to. */
@@ -182,18 +183,18 @@ public class GroupAdminController {
     @Transactional
     public Map<String, Object> classify(@PathVariable long messageId, @RequestBody JsonNode body) {
         List<Long> projects = Inputs.ids(body.path("projectIds"), "项目");
-        if (!db.exists("SELECT id FROM wx_message WHERE id = ?", messageId)) {
+        if (!db.exists("SELECT id FROM wx_message WHERE id = ? AND deleted_at IS NULL", messageId)) {
             throw ApiException.notFound("消息不存在");
         }
-        db.update("DELETE FROM wx_message_project WHERE message_id = ?", messageId);
+        db.update("DELETE FROM wx_message_project WHERE message_id = ? AND deleted_at IS NULL", messageId);
         for (Long projectId : projects) {
             Inputs.check(db.exists("SELECT gp.project_id FROM wx_group_project gp "
                     + "JOIN wx_group g ON g.id = gp.group_id "
                     + "JOIN wx_message m ON m.account_id = g.account_id "
                     + "AND m.conversation_id = g.conversation_id "
-                    + "WHERE m.id = ? AND gp.project_id = ?", messageId, projectId),
+                    + "WHERE m.id = ? AND m.deleted_at IS NULL AND gp.project_id = ?", messageId, projectId),
                     "项目没有关联到这条消息所在的群");
-            db.update("INSERT INTO wx_message_project (message_id, project_id, assigned_by, created_at) "
+            db.update("INSERT IGNORE INTO wx_message_project (message_id, project_id, assigned_by, created_at) "
                     + "VALUES (?, ?, ?, ?)", messageId, projectId, Actor.name(), LocalDateTime.now());
         }
         return Db.map("saved", true);

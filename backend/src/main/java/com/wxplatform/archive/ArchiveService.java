@@ -61,7 +61,7 @@ public class ArchiveService {
     public Map<String, Object> purgePlan(long groupId) {
         Map<String, Object> group = groups.require(groupId);
         long through = Db.number(db.one("SELECT COALESCE(MAX(id), 0) AS through_id "
-                + "FROM wx_message WHERE account_id = ? AND conversation_id = ?",
+                + "FROM wx_message WHERE deleted_at IS NULL AND account_id = ? AND conversation_id = ?",
                 group.get("accountId"), group.get("conversationId")), "throughId");
         return plan(group, through);
     }
@@ -80,7 +80,7 @@ public class ArchiveService {
         // Raised first so that no path stores these positions again.
         Map<String, Object> last = db.one("SELECT COALESCE(MAX(position), 0) AS position, "
                 + "MAX(occurred_at_utc) AS occurred FROM wx_message "
-                + "WHERE account_id = ? AND conversation_id = ? AND id <= ?",
+                + "WHERE deleted_at IS NULL AND account_id = ? AND conversation_id = ? AND id <= ?",
                 group.get("accountId"), group.get("conversationId"), throughId);
         db.update("UPDATE wx_group SET purge_before_position = GREATEST(purge_before_position, ?), "
                         + "purge_before_utc = CASE WHEN purge_before_utc IS NULL OR purge_before_utc < ? "
@@ -98,12 +98,13 @@ public class ArchiveService {
         Object account = group.get("accountId");
         Object conversation = group.get("conversationId");
         long messages = Db.number(db.one("SELECT COUNT(*) AS total FROM wx_message "
-                + "WHERE account_id = ? AND conversation_id = ? AND id <= ?",
+                + "WHERE deleted_at IS NULL AND account_id = ? AND conversation_id = ? AND id <= ?",
                 account, conversation, through), "total");
         Map<String, Object> files = db.one("SELECT COUNT(*) AS total, "
                 + "COALESCE(SUM(CASE WHEN a.storage_path IS NOT NULL THEN a.size_bytes ELSE 0 END), 0) "
                 + "AS total_bytes FROM wx_attachment a JOIN wx_message m ON m.id = a.message_id "
-                + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.id <= ?",
+                + "WHERE a.deleted_at IS NULL AND m.deleted_at IS NULL "
+                + "AND m.account_id = ? AND m.conversation_id = ? AND m.id <= ?",
                 account, conversation, through);
         long attachmentCount = Db.number(files, "total");
         long bytes = Db.number(files, "totalBytes");
@@ -144,7 +145,7 @@ public class ArchiveService {
         }
         LocalDateTime cutoff = MessageTime.toUtc(
                 LocalDateTime.now().minusDays(Db.number(group, "retentionDays")));
-        Object[] ids = db.rows("SELECT id FROM wx_message WHERE account_id = ? AND conversation_id = ? "
+        Object[] ids = db.rows("SELECT id FROM wx_message WHERE deleted_at IS NULL AND account_id = ? AND conversation_id = ? "
                         + "AND occurred_at_utc < ? ORDER BY id LIMIT " + BATCH,
                 group.get("accountId"), group.get("conversationId"), cutoff)
                 .stream().map(row -> row.get("id")).toArray();
@@ -163,7 +164,8 @@ public class ArchiveService {
 
     /** Queue the files, then delete attachments and messages; other rows cascade. */
     private void delete(String condition, Object... params) {
-        String selected = "(SELECT id FROM wx_message WHERE " + condition + ")";
+        // 物理清理不碰已软删除的行：软删除靠数据库恢复，清理归档不能把它们一并抹掉。
+        String selected = "(SELECT id FROM wx_message WHERE deleted_at IS NULL AND (" + condition + "))";
         LocalDateTime now = LocalDateTime.now();
         Object[] withTimes = new Object[params.length + 2];
         withTimes[0] = now;
@@ -171,10 +173,10 @@ public class ArchiveService {
         System.arraycopy(params, 0, withTimes, 2, params.length);
         db.update("INSERT INTO wx_file_deletion (storage_path, attempt_count, next_attempt_at, created_at) "
                 + "SELECT storage_path, 0, CAST(? AS DATETIME), CAST(? AS DATETIME) FROM wx_attachment "
-                + "WHERE storage_path IS NOT NULL AND message_id IN " + selected, withTimes);
+                + "WHERE deleted_at IS NULL AND storage_path IS NOT NULL AND message_id IN " + selected, withTimes);
         // 清理后，检索目录和各处保存的原文快照也不再保留内容。
         db.update("INSERT INTO search_change (object_type, object_id) SELECT 'MESSAGE', id FROM wx_message WHERE "
-                + condition, params);
+                + "deleted_at IS NULL AND (" + condition + ")", params);
         db.update("INSERT INTO search_change (object_type, object_id) SELECT 'VERSION', id FROM kb_version "
                 + "WHERE message_id IN " + selected, params);
         for (String table : List.of("outbox_evidence", "wiki_evidence")) {
@@ -184,8 +186,8 @@ public class ArchiveService {
                     + "(SELECT b.id FROM kb_block b JOIN kb_version v ON v.id = b.version_id WHERE v.message_id IN "
                     + selected + ")", params);
         }
-        db.update("DELETE FROM wx_attachment WHERE message_id IN " + selected, params);
-        db.update("DELETE FROM wx_message WHERE " + condition, params);
+        db.update("DELETE FROM wx_attachment WHERE deleted_at IS NULL AND message_id IN " + selected, params);
+        db.update("DELETE FROM wx_message WHERE deleted_at IS NULL AND (" + condition + ")", params);
     }
 
     public Map<String, Object> fileDeletions() {
@@ -202,6 +204,7 @@ public class ArchiveService {
             return;
         }
         // Never remove a file that an existing attachment still uses.
+        // 软删除的附件也算在用：文件要保留到数据库恢复时还能下载。
         Set<Object> used = db.rows("SELECT storage_path FROM wx_attachment WHERE storage_path IN ("
                         + String.join(",", Collections.nCopies(jobs.size(), "?")) + ")",
                 jobs.stream().map(job -> job.get("storagePath")).toArray())

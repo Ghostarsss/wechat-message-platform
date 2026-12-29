@@ -35,7 +35,7 @@ public class QuarantineController {
                 + "q.reason, q.detail, q.event_json IS NOT NULL AS repairable, q.created_at, "
                 + "g.display_name AS group_name FROM wx_quarantine q LEFT JOIN wx_group g "
                 + "ON g.account_id = q.account_id AND g.conversation_id = q.conversation_id "
-                + "WHERE q.status = 'OPEN' ORDER BY q.id DESC LIMIT 200");
+                + "WHERE q.deleted_at IS NULL AND q.status = 'OPEN' ORDER BY q.id DESC LIMIT 200");
         rows.forEach(row -> row.put("repairable", Db.flag(row, "repairable")
                 && !"POSITION_CONFLICT".equals(row.get("reason"))));
         return rows;
@@ -64,7 +64,7 @@ public class QuarantineController {
     }
 
     private Map<String, Object> open(long id) {
-        Map<String, Object> row = db.one("SELECT * FROM wx_quarantine WHERE id = ? AND status = 'OPEN'", id);
+        Map<String, Object> row = db.one("SELECT * FROM wx_quarantine WHERE id = ? AND deleted_at IS NULL AND status = 'OPEN'", id);
         if (row == null) {
             throw ApiException.notFound("记录不存在或已经处理");
         }
@@ -74,7 +74,7 @@ public class QuarantineController {
     /** 处理后不再保留原始事件。 */
     private void resolve(long id, String status) {
         db.update("UPDATE wx_quarantine SET status = ?, event_json = NULL, resolved_at = ?, resolved_by = ? "
-                + "WHERE id = ? AND status = 'OPEN'", status, LocalDateTime.now(), Actor.name(), id);
+                + "WHERE id = ? AND deleted_at IS NULL AND status = 'OPEN'", status, LocalDateTime.now(), Actor.name(), id);
         db.audit("quarantine_resolved", Actor.name(), Db.map("quarantineId", id, "status", status));
     }
 }

@@ -2,6 +2,7 @@ package com.wxplatform.message;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
@@ -35,6 +36,9 @@ public class WxMessage {
     /** 发言时间，UTC。 */
     private LocalDateTime occurredAtUtc;
     private String timeQuality;
+    /** 软删除时间。非空时所有查询默认排除，行和附件文件保留，可由数据库恢复。 */
+    @TableLogic(value = "null", delval = "now()")
+    private LocalDateTime deletedAt;
 
     /** 页面显示用的发言时间，带时区。 */
     public String getOccurredAt() {
@@ -55,6 +59,8 @@ public class WxMessage {
     public void setOccurredAtUtc(LocalDateTime occurredAtUtc) { this.occurredAtUtc = occurredAtUtc; }
     public String getTimeQuality() { return timeQuality; }
     public void setTimeQuality(String timeQuality) { this.timeQuality = timeQuality; }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getAccountId() { return accountId; }

@@ -331,6 +331,9 @@ public class AttachmentService {
     public List<WxAttachment> listByMessageId(Long messageId) {
         return attachmentMapper.selectList(new LambdaQueryWrapper<WxAttachment>()
                 .eq(WxAttachment::getMessageId, messageId)
+                .isNull(WxAttachment::getDeletedAt)
+                .apply("EXISTS (SELECT 1 FROM wx_message m WHERE m.id = wx_attachment.message_id "
+                        + "AND m.deleted_at IS NULL)")
                 .orderByAsc(WxAttachment::getId));
     }
 

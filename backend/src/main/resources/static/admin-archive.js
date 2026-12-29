@@ -40,7 +40,25 @@ Admin.addTab({
       return [g.displayName, h('div', {class: 'field'}, input),
         h('div', {class: 'actions'}, button('保存保留期', saveRetention(g, input)), button('清理归档', purge(g), 'danger'))];
     });
+    const clearAll = e => {
+      const typed = prompt('将清空全部已采集消息（所有群、所有账号）：消息、附件、待回复任务、'
+        + '隔离记录和群文件资料都会从页面和检索中消失，引用原文的依据摘录会被抹掉。\n'
+        + '这是软删除：数据行和附件文件还留在服务器上，但页面上没有恢复按钮，'
+        + '恢复只能由管理员直接操作数据库。日报和已发送的消息保留，之后的新消息照常采集。\n'
+        + '输入“清空”确认：');
+      if (typed === null) return;
+      if (typed.trim() !== '清空') { notice('输入不一致，没有清空', true); return; }
+      run(() => api('/api/admin/messages/clear', 'POST', {}),
+        result => '已清空 ' + result.messages + ' 条消息、' + result.attachments + ' 个附件、'
+          + result.aiReplyJobs + ' 个待回复任务、' + result.outbox + ' 条待发回复、'
+          + result.quarantine + ' 条隔离记录、' + result.knowledgeVersions + ' 个群文件版本',
+        e.target);
+    };
+
     return [
+      panel('清空全部消息', '软删除全部已采集消息及关联记录，页面和检索中不再显示；'
+        + '数据行和附件文件保留在服务器上，恢复只能直接操作数据库。',
+        h('div', {class: 'actions'}, button('清空全部消息', clearAll, 'danger'))),
       panel('保留期与清理', '保留天数留空表示永久保留。清理归档会删除这个群现有的全部消息和附件，之后的新消息继续采集。',
         table(['群', '保留天数', ''], rows, '请先在“群与项目”登记群聊。')),
       panel('附件文件', files.pending ? '还有 ' + files.pending + ' 个文件等待删除'

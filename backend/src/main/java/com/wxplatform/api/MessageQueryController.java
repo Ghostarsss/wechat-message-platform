@@ -92,6 +92,7 @@ public class MessageQueryController {
             @RequestParam(required = false)
             @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime to) {
         LambdaQueryWrapper<WxMessage> query = new LambdaQueryWrapper<>();
+        query.isNull(WxMessage::getDeletedAt);
         query.select(WxMessage::getId, WxMessage::getAccountId, WxMessage::getPosition,
                         WxMessage::getNativeMessageId, WxMessage::getConversationId,
                         WxMessage::getSenderId, WxMessage::getSenderSource,
@@ -105,7 +106,8 @@ public class MessageQueryController {
                 .eq(messageType != null, WxMessage::getMessageType, messageType)
                 .like(notBlank(keyword), WxMessage::getContentText, keyword)
                 .apply(projectId != null, "EXISTS (SELECT 1 FROM wx_message_project mp "
-                        + "WHERE mp.message_id = wx_message.id AND mp.project_id = {0})", projectId)
+                        + "WHERE mp.message_id = wx_message.id AND mp.project_id = {0} "
+                        + "AND mp.deleted_at IS NULL)", projectId)
                 .ge(from != null, WxMessage::getOccurredAtUtc, MessageTime.toUtc(from))
                 .le(to != null, WxMessage::getOccurredAtUtc, MessageTime.toUtc(to))
                 .orderByDesc(WxMessage::getOccurredAtUtc)
@@ -138,7 +140,8 @@ public class MessageQueryController {
             @PathVariable Long id,
             @RequestParam(defaultValue = "false") boolean inline) {
         WxAttachment attachment = attachmentMapper.selectById(id);
-        if (attachment == null || !"SUCCESS".equals(attachment.getStatus())
+        if (attachment == null || messageMapper.selectById(attachment.getMessageId()) == null
+                || !"SUCCESS".equals(attachment.getStatus())
                 || attachment.getStoragePath() == null) {
             return ResponseEntity.notFound().build();
         }

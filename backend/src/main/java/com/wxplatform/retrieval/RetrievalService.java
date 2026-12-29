@@ -118,9 +118,9 @@ public class RetrievalService {
 
     private void queueEverything() {
         db.update("INSERT INTO search_change (object_type, object_id) "
-                + "SELECT 'MESSAGE', id FROM wx_message WHERE content_text IS NOT NULL ORDER BY id");
+                + "SELECT 'MESSAGE', id FROM wx_message WHERE deleted_at IS NULL AND content_text IS NOT NULL ORDER BY id");
         db.update("INSERT INTO search_change (object_type, object_id) "
-                + "SELECT 'VERSION', id FROM kb_version WHERE parse_status = 'PARSED' ORDER BY id");
+                + "SELECT 'VERSION', id FROM kb_version WHERE deleted_at IS NULL AND parse_status = 'PARSED' ORDER BY id");
         db.update("INSERT INTO search_change (object_type, object_id) "
                 + "SELECT 'CLAIM', id FROM wiki_claim WHERE status = 'CONFIRMED' ORDER BY id");
         db.update("INSERT INTO search_change (object_type, object_id) SELECT 'LINE', id FROM transcript_line ORDER BY id");
@@ -190,7 +190,8 @@ public class RetrievalService {
         if (type.equals("MESSAGE")) {
             Map<String, Object> row = db.one("SELECT m.content_text, m.occurred_at_utc, g.id AS group_id "
                     + "FROM wx_message m JOIN wx_group g ON g.account_id = m.account_id "
-                    + "AND g.conversation_id = m.conversation_id WHERE m.id = ? AND m.content_text IS NOT NULL", id);
+                    + "AND g.conversation_id = m.conversation_id WHERE m.id = ? AND m.deleted_at IS NULL "
+                    + "AND m.content_text IS NOT NULL", id);
             if (row == null) {
                 index.delete("MESSAGE:" + id);
                 return;
@@ -207,6 +208,8 @@ public class RetrievalService {
         index.deleteChildren(parent);
         Map<String, Object> version = db.one("SELECT v.id, v.document_id, v.created_at, d.title, d.group_id, d.audience "
                 + "FROM kb_version v JOIN kb_document d ON d.id = v.document_id WHERE v.id = ? "
+                + "AND v.deleted_at IS NULL AND (v.message_id IS NULL OR EXISTS (SELECT 1 FROM wx_message m "
+                + "WHERE m.id = v.message_id AND m.deleted_at IS NULL)) "
                 + "AND v.status NOT IN ('WITHDRAWN', 'SUPERSEDED')", id);
         if (version == null) {
             return;

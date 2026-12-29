@@ -70,7 +70,8 @@ public class VoiceTranscriptionService {
             return;
         }
         for (Map<String, Object> row : db.rows("SELECT a.message_id, a.position FROM wx_attachment a "
-                        + "JOIN wx_message m ON m.id = a.message_id WHERE a.transcript_status = 'PENDING' "
+                        + "JOIN wx_message m ON m.id = a.message_id WHERE a.deleted_at IS NULL AND m.deleted_at IS NULL "
+                        + "AND a.transcript_status = 'PENDING' "
                         + "AND a.status = 'SUCCESS' AND a.position IS NOT NULL AND a.account_id = ? "
                         + "AND m.source_instance = ? AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?) "
                         + "ORDER BY a.id DESC LIMIT 20",
@@ -87,7 +88,7 @@ public class VoiceTranscriptionService {
         messageMapper.updateVoiceTranscript(messageId, text);
         search.message(messageId);
         db.update("UPDATE wx_attachment SET transcript_status = 'DONE', transcript_error = NULL, "
-                + "next_retry_at = NULL WHERE message_id = ? AND media_kind = 'VOICE'", messageId);
+                + "next_retry_at = NULL WHERE message_id = ? AND media_kind = 'VOICE' AND deleted_at IS NULL", messageId);
     }
 
     /** @param unavailable 桌面端没有可用的识别模型，重试没有意义 */
@@ -96,14 +97,15 @@ public class VoiceTranscriptionService {
         db.update("UPDATE wx_attachment SET transcript_attempts = transcript_attempts + 1, "
                         + "transcript_status = CASE WHEN ? THEN 'UNAVAILABLE' WHEN transcript_attempts >= ? "
                         + "THEN 'FAILED' ELSE 'PENDING' END, transcript_error = ?, next_retry_at = ? "
-                        + "WHERE message_id = ? AND media_kind = 'VOICE'",
+                        + "WHERE message_id = ? AND media_kind = 'VOICE' AND deleted_at IS NULL",
                 unavailable, MAX_ATTEMPTS, Inputs.cut(error, 500), LocalDateTime.now().plusMinutes(1), messageId);
     }
 
     /** 管理员要求重新转写。 */
     void restart(long messageId, Long position) {
         db.update("UPDATE wx_attachment SET transcript_status = 'PENDING', transcript_attempts = 0, "
-                + "transcript_error = NULL, next_retry_at = NULL WHERE message_id = ? AND media_kind = 'VOICE'",
+                + "transcript_error = NULL, next_retry_at = NULL WHERE message_id = ? AND media_kind = 'VOICE' "
+                + "AND deleted_at IS NULL",
                 messageId);
         if (position != null) {
             transcribeAsync(messageId, position);

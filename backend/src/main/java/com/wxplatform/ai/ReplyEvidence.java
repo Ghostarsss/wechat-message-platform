@@ -101,7 +101,7 @@ public class ReplyEvidence {
 
     /** 批准前调用：回复用到的依据被撤回、替代或删除时，要求先修改内容。 */
     public void requireValid(long outboxId, int revision) {
-        Map<String, Object> row = db.one("SELECT group_id, draft_revision FROM wx_outbox WHERE id = ?", outboxId);
+        Map<String, Object> row = db.one("SELECT group_id, draft_revision FROM wx_outbox WHERE id = ? AND deleted_at IS NULL", outboxId);
         // 管理员修改过内容后，以修改后的内容为准。
         if (row == null || revision > 1) {
             return;

@@ -39,7 +39,7 @@ public class TimelineController {
         Map<String, Object> group = groups.require(groupId);
         return db.rows("SELECT DATE_FORMAT(message_time, '%Y-%m') AS month, COUNT(*) AS total, "
                         + "SUM(CASE WHEN event_kind = 'HISTORY' THEN 1 ELSE 0 END) AS imported FROM wx_message "
-                        + "WHERE account_id = ? AND conversation_id = ? AND message_time IS NOT NULL "
+                        + "WHERE deleted_at IS NULL AND account_id = ? AND conversation_id = ? AND message_time IS NOT NULL "
                         + "GROUP BY month ORDER BY month DESC",
                 group.get("accountId"), group.get("conversationId"));
     }
@@ -63,7 +63,7 @@ public class TimelineController {
                         + "m.occurred_at_utc AS at, m.sender_id, p.display_name AS sender_name, m.message_type, "
                         + "m.app_subtype, m.content_text AS text, m.event_kind, m.processing_status AS status, "
                         + "m.native_message_id FROM wx_message m LEFT JOIN wx_member p ON p.account_id = m.account_id "
-                        + "AND p.wechat_id = m.sender_id WHERE m.account_id = ? AND m.conversation_id = ? "
+                        + "AND p.wechat_id = m.sender_id WHERE m.deleted_at IS NULL AND m.account_id = ? AND m.conversation_id = ? "
                         + "AND m.occurred_at_utc < ? AND (m.occurred_at_utc > ? OR (m.occurred_at_utc = ? AND m.id > ?)) "
                         + "ORDER BY m.occurred_at_utc, m.id LIMIT " + (LIMIT + 1),
                 group.get("accountId"), group.get("conversationId"), until, start, start, afterId));
@@ -78,7 +78,7 @@ public class TimelineController {
         }
         // 平台发出的消息按交给桌面端的时间显示；群里的回显会作为普通消息另行出现。
         for (Map<String, Object> sent : db.rows("SELECT 'SENT' AS kind, id, delivered_at AS at, body AS text, status "
-                        + "FROM wx_outbox WHERE group_id = ? AND delivered_at >= ? AND delivered_at < ?",
+                        + "FROM wx_outbox WHERE deleted_at IS NULL AND group_id = ? AND delivered_at >= ? AND delivered_at < ?",
                 groupId, MessageTime.toLocal(start), MessageTime.toLocal(end))) {
             sent.put("at", MessageTime.toUtc((LocalDateTime) sent.get("at")));
             items.add(sent);

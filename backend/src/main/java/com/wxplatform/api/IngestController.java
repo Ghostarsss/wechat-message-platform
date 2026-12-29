@@ -197,6 +197,11 @@ public class IngestController {
                     .body(Map.of("code", "BAD_REQUEST", "message", "unsupported media_kind"));
         }
         WxMessage message = messageMapper.selectBySource(who.accountId(), who.instance(), position);
+        if (message != null && message.getDeletedAt() != null) {
+            // 消息已软删除：附件不再接收，避免清空后又把文件写回来。采集端按已处理推进。
+            return ResponseEntity.ok(Map.of(
+                    "stored", false, "duplicate", true, "attachmentId", -1));
+        }
         if (message == null) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "code", "MESSAGE_NOT_FOUND",

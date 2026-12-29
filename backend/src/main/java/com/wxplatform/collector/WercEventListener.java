@@ -105,7 +105,7 @@ public class WercEventListener {
             pause(1000);
         }
         Map<String, Object> stored = db.one("SELECT sender_source, raw_json FROM wx_message "
-                + "WHERE account_id = ? AND source_instance = ? AND position = ?", account, instance, position);
+                + "WHERE deleted_at IS NULL AND account_id = ? AND source_instance = ? AND position = ?", account, instance, position);
         if (!running || stored == null || (AiReplyQueue.VERIFIED.equals(stored.get("senderSource"))
                 && AiReplyQueue.VERIFIED.equals(
                         db.parse(stored.get("rawJson")).at("/mentions/source").asString()))) {

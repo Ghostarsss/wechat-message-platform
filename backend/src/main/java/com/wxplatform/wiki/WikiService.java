@@ -132,10 +132,11 @@ public class WikiService {
                         + "g.display_name AS group_name FROM wx_message m JOIN wx_group g ON g.account_id = m.account_id "
                         + "AND g.conversation_id = m.conversation_id JOIN wx_group_project gp ON gp.group_id = g.id "
                         + "AND gp.project_id = ? LEFT JOIN wx_member p ON p.account_id = m.account_id "
-                        + "AND p.wechat_id = m.sender_id WHERE m.occurred_at_utc >= ? AND m.occurred_at_utc < ? "
+                        + "AND p.wechat_id = m.sender_id WHERE m.deleted_at IS NULL AND m.occurred_at_utc >= ? AND m.occurred_at_utc < ? "
                         + "AND m.content_text IS NOT NULL AND m.processing_status <> 'CHANGED_LOCALLY' "
                         + "AND ((SELECT COUNT(*) FROM wx_group_project o WHERE o.group_id = g.id) = 1 "
-                        + "OR EXISTS (SELECT 1 FROM wx_message_project mp WHERE mp.message_id = m.id AND mp.project_id = ?)) "
+                        + "OR EXISTS (SELECT 1 FROM wx_message_project mp WHERE mp.message_id = m.id AND mp.project_id = ? "
+                        + "AND mp.deleted_at IS NULL)) "
                         + "ORDER BY m.occurred_at_utc, m.id LIMIT 20000",
                 projectId, MessageTime.toUtc(from), MessageTime.toUtc(until), projectId);
     }

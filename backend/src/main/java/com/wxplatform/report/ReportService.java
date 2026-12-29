@@ -220,7 +220,7 @@ public class ReportService {
         List<Map<String, Object>> messages = db.rows("SELECT m.occurred_at_utc, m.message_type, "
                         + "m.content_text, m.sender_id, p.display_name FROM wx_message m "
                         + "LEFT JOIN wx_member p ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
-                        + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.occurred_at_utc >= ? "
+                        + "WHERE m.deleted_at IS NULL AND m.account_id = ? AND m.conversation_id = ? AND m.occurred_at_utc >= ? "
                         + "AND m.occurred_at_utc < ? ORDER BY m.occurred_at_utc DESC, m.id DESC LIMIT "
                         + MAX_MESSAGES,
                 group.get("accountId"), group.get("conversationId"),

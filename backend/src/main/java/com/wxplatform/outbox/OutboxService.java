@@ -81,7 +81,8 @@ public class OutboxService {
                 + "g.display_name AS group_name, g.collection_enabled AS group_enabled, "
                 + "p.name AS project_name FROM wx_outbox o JOIN wx_group g ON g.id = o.group_id "
                 + "LEFT JOIN wx_project p ON p.id = o.project_id "
-                + "LEFT JOIN wx_message m ON m.id = o.source_message_id "
+                + "LEFT JOIN wx_message m ON m.id = o.source_message_id AND m.deleted_at IS NULL "
+                + "WHERE o.deleted_at IS NULL "
                 + "ORDER BY CASE o.status WHEN 'pending_review' THEN 0 WHEN 'approved' THEN 1 "
                 + "WHEN 'sending' THEN 1 WHEN 'unknown' THEN 2 ELSE 3 END, o.id DESC LIMIT 200");
     }
@@ -123,7 +124,7 @@ public class OutboxService {
     public void edit(long itemId, int revision, String body) {
         checkBody(body);
         if (db.update("UPDATE wx_outbox SET body = ?, draft_revision = draft_revision + 1 "
-                + "WHERE id = ? AND status = 'pending_review' AND draft_revision = ?", body, itemId, revision) != 1) {
+                + "WHERE id = ? AND deleted_at IS NULL AND status = 'pending_review' AND draft_revision = ?", body, itemId, revision) != 1) {
             throw ApiException.conflict("内容已被修改或已经审核，请刷新后重试");
         }
         db.audit("outbox_edited", Actor.name(), Db.map("outboxId", itemId));
@@ -136,7 +137,7 @@ public class OutboxService {
         int changed = db.update("UPDATE wx_outbox SET status = ?, reviewed_by = ?, reviewed_at = ?, "
                         + "review_note = ?, next_attempt_at = ?, approved_revision = ?, approval_mode = 'MANUAL', "
                         + "expires_at = CASE WHEN source_message_id IS NULL THEN NULL ELSE ? END "
-                        + "WHERE id = ? AND status = 'pending_review' AND draft_revision = ?",
+                        + "WHERE id = ? AND deleted_at IS NULL AND status = 'pending_review' AND draft_revision = ?",
                 approve ? "approved" : "rejected", Actor.name(), now, note, now, approve ? revision : null,
                 now.plusMinutes(REPLY_VALID_MINUTES), itemId, revision);
         if (changed != 1) {
@@ -184,7 +185,7 @@ public class OutboxService {
     }
 
     private Map<String, Object> lock(long itemId) {
-        Map<String, Object> item = db.one("SELECT * FROM wx_outbox WHERE id = ? FOR UPDATE", itemId);
+        Map<String, Object> item = db.one("SELECT * FROM wx_outbox WHERE id = ? AND deleted_at IS NULL FOR UPDATE", itemId);
         if (item == null) {
             throw ApiException.notFound("记录不存在");
         }
@@ -202,7 +203,7 @@ public class OutboxService {
         while (true) {
             Map<String, Object> item = db.one("SELECT o.*, g.account_id, g.conversation_id "
                             + "FROM wx_outbox o JOIN wx_group g ON g.id = o.group_id "
-                            + "WHERE g.account_id = ? AND g.collection_enabled = ? "
+                            + "WHERE o.deleted_at IS NULL AND g.account_id = ? AND g.collection_enabled = ? "
                             + "AND ((o.status = 'approved' AND o.next_attempt_at <= ?) "
                             + "OR (o.status = 'sending' AND o.lease_until <= ?)) "
                             + (quoteSupported ? "" : "AND o.send_mode = 'TEXT' ")
@@ -213,7 +214,7 @@ public class OutboxService {
             }
             long id = Db.number(item, "id");
             Map<String, Object> source = item.get("sourceMessageId") == null ? null
-                    : db.one("SELECT position, native_message_id FROM wx_message WHERE id = ?",
+                    : db.one("SELECT position, native_message_id FROM wx_message WHERE id = ? AND deleted_at IS NULL",
                     item.get("sourceMessageId"));
             if (blocked(item, source, now)) {
                 continue;
@@ -313,7 +314,7 @@ public class OutboxService {
         LocalDateTime now = LocalDateTime.now();
         List<Check> result = new ArrayList<>();
         for (Map<String, Object> item : db.rows("SELECT o.id, o.werc_send_id, o.status, o.check_count "
-                        + "FROM wx_outbox o JOIN wx_group g ON g.id = o.group_id WHERE g.account_id = ? "
+                        + "FROM wx_outbox o JOIN wx_group g ON g.id = o.group_id WHERE o.deleted_at IS NULL AND g.account_id = ? "
                         + "AND o.status IN ('submitted', 'sent', 'unknown') AND o.werc_send_id <> '' "
                         + "AND o.next_attempt_at <= ? AND o.delivered_at > ? ORDER BY o.next_attempt_at "
                         + "LIMIT 20 FOR UPDATE OF o SKIP LOCKED",

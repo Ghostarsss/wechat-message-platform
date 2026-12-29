@@ -131,6 +131,11 @@ public class MessagePersistenceService {
                 }
             }
         }
+        if (existing.getDeletedAt() != null) {
+            // 已软删除的消息重投递只推进游标：不恢复、不补作者、不触发回复，也不隔离保存原文。
+            cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+            return new SaveResult(Outcome.DUPLICATE, null, existing.getId(), null);
+        }
         String difference = difference(existing, parsed);
         if (difference != null) {
             return quarantine(parsed.accountId(), instance, parsed.position(), parsed.conversationId(),
@@ -168,10 +173,15 @@ public class MessagePersistenceService {
         entity.setCreatedAt(LocalDateTime.now());
         // 已由历史导入保存过的同一条消息，补上实时来源，不再新增一行。
         Map<String, Object> imported = entity.getNativeKey() == null ? null
-                : db.one("SELECT id FROM wx_message WHERE account_id = ? AND conversation_id = ? AND native_key = ? "
+                : db.one("SELECT id, deleted_at FROM wx_message WHERE account_id = ? AND conversation_id = ? AND native_key = ? "
                         + "AND event_kind = 'HISTORY' AND position IS NULL AND message_type = ? ORDER BY id LIMIT 1 "
                         + "FOR UPDATE",
                 parsed.accountId(), parsed.conversationId(), entity.getNativeKey(), parsed.messageType());
+        if (imported != null && imported.get("deletedAt") != null) {
+            // 实时重投递命中已软删除的历史导入行：不新建、不恢复，只推进游标。
+            cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+            return new SaveResult(Outcome.DUPLICATE, null, Db.number(imported, "id"), null);
+        }
         if (imported == null) {
             messageMapper.insert(entity);
         } else {
@@ -250,7 +260,7 @@ public class MessagePersistenceService {
                 accountId, instance, position, allowed ? conversationId : null, reason,
                 Inputs.cut(detail, 500), allowed ? rawJson : null, now);
         long recent = Db.number(db.one("SELECT COUNT(*) AS total FROM wx_quarantine WHERE account_id = ? "
-                + "AND source_instance = ? AND status = 'OPEN' AND created_at >= ?",
+                + "AND source_instance = ? AND status = 'OPEN' AND deleted_at IS NULL AND created_at >= ?",
                 accountId, instance, now.minusMinutes(QUARANTINE_WINDOW_MINUTES)), "total");
         if (recent > QUARANTINE_LIMIT) {
             throw new ApiException(503, "QUARANTINE_LIMIT", "短时间内隔离的消息过多，已暂停接收。"

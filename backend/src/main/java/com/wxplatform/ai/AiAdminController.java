@@ -31,9 +31,10 @@ public class AiAdminController {
         return Db.map("settings", settings.view(), "jobs", db.rows(
                 "SELECT j.id, j.message_id, j.status, j.attempt_count, j.last_error, j.updated_at, "
                         + "g.display_name AS group_name, m.content_text FROM wx_ai_reply_job j "
-                        + "JOIN wx_message m ON m.id = j.message_id "
+                        + "JOIN wx_message m ON m.id = j.message_id AND m.deleted_at IS NULL "
                         + "LEFT JOIN wx_group g ON g.account_id = m.account_id "
-                        + "AND g.conversation_id = m.conversation_id ORDER BY j.id DESC LIMIT 30"));
+                        + "AND g.conversation_id = m.conversation_id WHERE j.deleted_at IS NULL "
+                        + "ORDER BY j.id DESC LIMIT 30"));
     }
 
     @PutMapping

@@ -97,9 +97,10 @@ public class AiReplyWorker {
     /** Take the oldest due job; an expired lease means the previous run died. */
     private Job claim() {
         LocalDateTime now = LocalDateTime.now();
-        Map<String, Object> row = db.one("SELECT id, message_id, attempt_count FROM wx_ai_reply_job "
-                + "WHERE (status = 'queued' AND available_at <= ?) "
-                + "OR (status = 'processing' AND lease_until <= ?) ORDER BY id LIMIT 1", now, now);
+        Map<String, Object> row = db.one("SELECT j.id, j.message_id, j.attempt_count FROM wx_ai_reply_job j "
+                + "JOIN wx_message m ON m.id = j.message_id AND m.deleted_at IS NULL "
+                + "WHERE j.deleted_at IS NULL AND ((j.status = 'queued' AND j.available_at <= ?) "
+                + "OR (j.status = 'processing' AND j.lease_until <= ?)) ORDER BY j.id LIMIT 1", now, now);
         if (row == null) {
             return null;
         }
@@ -113,7 +114,7 @@ public class AiReplyWorker {
     }
 
     private void process(Job job) {
-        Map<String, Object> message = db.one("SELECT * FROM wx_message WHERE id = ?", job.messageId());
+        Map<String, Object> message = db.one("SELECT * FROM wx_message WHERE id = ? AND deleted_at IS NULL", job.messageId());
         AiSettings settings = settingsService.current();
         Map<String, Object> group = eligibleGroup(message, settings);
         if (group == null) {
@@ -137,7 +138,7 @@ public class AiReplyWorker {
         transaction.executeWithoutResult(status -> {
             groups.lock(Db.number(group, "id"));
             AiSettings latest = settingsService.current();
-            if (eligibleGroup(db.one("SELECT * FROM wx_message WHERE id = ?", job.messageId()), latest) == null
+            if (eligibleGroup(db.one("SELECT * FROM wx_message WHERE id = ? AND deleted_at IS NULL", job.messageId()), latest) == null
                     || !db.exists("SELECT id FROM wx_ai_reply_job WHERE id = ? AND status = 'processing' "
                     + "AND attempt_count = ? FOR UPDATE", job.id(), job.attempt())) {
                 return;
@@ -185,7 +186,7 @@ public class AiReplyWorker {
         return db.rows("SELECT m.id, m.sender_id, m.content_text, "
                         + "p.display_name FROM wx_message m LEFT JOIN wx_member p "
                         + "ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
-                        + "WHERE m.account_id = ? AND m.conversation_id = ? "
+                        + "WHERE m.deleted_at IS NULL AND m.account_id = ? AND m.conversation_id = ? "
                         + "AND (m.message_type IN (1, 34) OR (m.message_type = 49 AND m.app_subtype = 57)) "
                         + "AND m.content_text IS NOT NULL AND (m.occurred_at_utc, m.id) < (?, ?) "
                         + "ORDER BY m.occurred_at_utc DESC, m.id DESC LIMIT " + CONTEXT_MESSAGES,
@@ -227,7 +228,7 @@ public class AiReplyWorker {
         List<Map<String, Object>> found = db.rows("SELECT m.message_type, m.content_text, m.sender_id, "
                         + "m.occurred_at_utc, p.display_name FROM wx_message m LEFT JOIN wx_member p "
                         + "ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
-                        + "WHERE m.account_id = ? AND m.conversation_id = ? AND m.native_message_id = ? LIMIT 2",
+                        + "WHERE m.deleted_at IS NULL AND m.account_id = ? AND m.conversation_id = ? AND m.native_message_id = ? LIMIT 2",
                 message.get("accountId"), message.get("conversationId"), target.path("server_id").asString());
         if (found.size() == 1) {
             Map<String, Object> source = found.get(0);

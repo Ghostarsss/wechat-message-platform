@@ -355,8 +355,9 @@ public class ImportService {
         }
         List<Object> params = new ArrayList<>(List.of(group.get("accountId"), group.get("conversationId")));
         params.addAll(keys);
-        for (Map<String, Object> row : db.rows("SELECT native_key, MIN(id) AS id FROM wx_message "
-                + "WHERE account_id = ? AND conversation_id = ? AND native_key IN ("
+        // 管理员主动重新导入已清空的内容时按新消息入库；软删除行不算已存在。
+        for (Map<String, Object> row : db.rows("SELECT native_key, MIN(id) AS id FROM wx_message WHERE deleted_at IS NULL "
+                + "AND account_id = ? AND conversation_id = ? AND native_key IN ("
                 + String.join(",", Collections.nCopies(keys.size(), "?")) + ") GROUP BY native_key", params.toArray())) {
             found.put((String) row.get("nativeKey"), Db.number(row, "id"));
         }
@@ -461,17 +462,19 @@ public class ImportService {
         while (Boolean.TRUE.equals(transaction.execute(state -> {
             Map<String, Object> batch = db.one("SELECT * FROM import_batch WHERE id = ? FOR UPDATE", id);
             groups.lock(Db.number(batch, "groupId"));
-            List<Map<String, Object>> links = db.rows("SELECT line_no, message_id FROM import_message "
-                    + "WHERE batch_id = ? ORDER BY line_no LIMIT " + BATCH, id);
+            List<Map<String, Object>> links = db.rows("SELECT line_no, message_id FROM import_message WHERE deleted_at IS NULL "
+                    + "AND batch_id = ? ORDER BY line_no LIMIT " + BATCH, id);
             if (links.isEmpty()) {
                 return false;
             }
-            db.update("DELETE FROM import_message WHERE batch_id = ? AND line_no <= ?",
+            db.update("DELETE FROM import_message WHERE deleted_at IS NULL AND batch_id = ? AND line_no <= ?",
                     id, links.get(links.size() - 1).get("lineNo"));
             Object[] ids = links.stream().map(link -> link.get("messageId")).distinct().toArray();
             archive.deleteMessages(db.rows("SELECT m.id FROM wx_message m WHERE m.id IN ("
-                            + String.join(",", Collections.nCopies(ids.length, "?")) + ") AND m.event_kind = 'HISTORY' "
-                            + "AND NOT EXISTS (SELECT 1 FROM import_message i WHERE i.message_id = m.id)", ids)
+                            + String.join(",", Collections.nCopies(ids.length, "?")) + ") AND m.deleted_at IS NULL "
+                            + "AND m.event_kind = 'HISTORY' "
+                            + "AND NOT EXISTS (SELECT 1 FROM import_message i WHERE i.message_id = m.id "
+                            + "AND i.deleted_at IS NULL)", ids)
                     .stream().map(row -> Db.number(row, "id")).toList());
             return true;
         }))) {

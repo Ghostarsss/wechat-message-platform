@@ -18,9 +18,20 @@ import java.util.Map;
 public class ArchiveAdminController {
 
     private final ArchiveService archive;
+    private final MessageClearService clear;
 
-    public ArchiveAdminController(ArchiveService archive) {
+    public ArchiveAdminController(ArchiveService archive, MessageClearService clear) {
         this.archive = archive;
+        this.clear = clear;
+    }
+
+    /**
+     * 清空全部消息（软删除）。与其它 /api/admin 接口一样需要管理员登录
+     * （SecurityConfig 默认拒绝、仅 ADMIN 可访问）。重复调用返回各表 0。
+     */
+    @PostMapping("/messages/clear")
+    public Map<String, Object> clearMessages() {
+        return clear.clear();
     }
 
     /** Files still waiting to be removed from disk. */

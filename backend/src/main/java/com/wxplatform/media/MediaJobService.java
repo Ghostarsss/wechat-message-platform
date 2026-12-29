@@ -49,7 +49,8 @@ public class MediaJobService {
         Map<String, Object> row = db.one("SELECT a.id, a.position, a.media_kind, a.status, a.lease_epoch "
                         + "FROM wx_attachment a JOIN wx_message m ON m.id = a.message_id "
                         + "JOIN wx_group g ON g.account_id = m.account_id AND g.conversation_id = m.conversation_id "
-                        + "WHERE a.account_id = ? AND m.source_instance = ? AND a.position IS NOT NULL "
+                        + "WHERE a.deleted_at IS NULL AND m.deleted_at IS NULL AND a.account_id = ? "
+                        + "AND m.source_instance = ? AND a.position IS NOT NULL "
                         + "AND g.collection_enabled = ? AND (a.lease_until IS NULL OR a.lease_until <= ?) "
                         + "AND ((a.status IN ('PENDING', 'FAILED') AND a.retry_count < ? "
                         + "AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?)) "
@@ -104,10 +105,10 @@ public class MediaJobService {
     }
 
     private WxAttachment leased(long id, String accountId, long epoch) {
-        if (!db.exists("SELECT id FROM wx_attachment WHERE id = ? AND account_id = ?", id, accountId)) {
+        if (!db.exists("SELECT id FROM wx_attachment WHERE id = ? AND account_id = ? AND deleted_at IS NULL", id, accountId)) {
             throw ApiException.notFound("附件不存在");
         }
-        return db.exists("SELECT id FROM wx_attachment WHERE id = ? AND lease_epoch = ? "
+        return db.exists("SELECT id FROM wx_attachment WHERE id = ? AND deleted_at IS NULL AND lease_epoch = ? "
                 + "AND lease_until IS NOT NULL", id, epoch) ? attachments.selectById(id) : null;
     }
 

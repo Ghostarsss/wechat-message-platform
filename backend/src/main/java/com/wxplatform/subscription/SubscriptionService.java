@@ -60,7 +60,9 @@ public class SubscriptionService {
         }
         List<Map<String, Object>> runs = db.rows("SELECT r.id, r.status, r.output, r.outbox_id, r.seen, r.created_at, "
                 + "s.template, g.display_name AS group_name FROM subscription_run r JOIN subscription s "
-                + "ON s.id = r.subscription_id JOIN wx_group g ON g.id = s.group_id ORDER BY r.id DESC LIMIT 100");
+                + "ON s.id = r.subscription_id JOIN wx_group g ON g.id = s.group_id "
+                + "JOIN wx_message m ON m.id = r.message_id AND m.deleted_at IS NULL "
+                + "WHERE r.deleted_at IS NULL ORDER BY r.id DESC LIMIT 100");
         runs.forEach(run -> run.put("seen", Db.flag(run, "seen")));
         return Db.map("items", items, "runs", runs);
     }
@@ -110,12 +112,12 @@ public class SubscriptionService {
     }
 
     public void markSeen() {
-        db.update("UPDATE subscription_run SET seen = 1 WHERE seen = 0");
+        db.update("UPDATE subscription_run SET seen = 1 WHERE seen = 0 AND deleted_at IS NULL");
     }
 
     /** 失败的记录删除后，下一次检查会重新处理。 */
     public void retry(long runId) {
-        Inputs.check(db.update("DELETE FROM subscription_run WHERE id = ? AND status = 'FAILED'", runId) == 1,
+        Inputs.check(db.update("DELETE FROM subscription_run WHERE id = ? AND deleted_at IS NULL AND status = 'FAILED'", runId) == 1,
                 "只能重试失败的记录");
     }
 
@@ -142,10 +144,12 @@ public class SubscriptionService {
     /** 启用之后收到、已解析、且有上一版的表格。 */
     private List<Map<String, Object>> files(Map<String, Object> item, LocalDateTime since) {
         return db.rows("SELECT m.id AS message_id, v.id AS version_id, d.title, (SELECT o.id FROM kb_version o "
-                + "WHERE o.document_id = v.document_id AND o.version_no < v.version_no AND o.parse_status = 'PARSED' "
+                + "WHERE o.document_id = v.document_id AND o.version_no < v.version_no AND o.deleted_at IS NULL "
+                + "AND o.parse_status = 'PARSED' "
                 + "ORDER BY o.version_no DESC LIMIT 1) AS before_id FROM kb_version v "
                 + "JOIN kb_document d ON d.id = v.document_id JOIN wx_message m ON m.id = v.message_id "
-                + "WHERE d.group_id = ? AND v.parse_status = 'PARSED' AND m.occurred_at_utc >= ? "
+                + "WHERE d.group_id = ? AND v.deleted_at IS NULL AND m.deleted_at IS NULL "
+                + "AND v.parse_status = 'PARSED' AND m.occurred_at_utc >= ? "
                 + "AND LOWER(SUBSTRING_INDEX(v.file_name, '.', -1)) IN ('xlsx', 'xls', 'csv') "
                 + "AND NOT EXISTS (SELECT 1 FROM subscription_run r WHERE r.subscription_id = ? AND r.message_id = m.id) "
                 + "HAVING before_id IS NOT NULL ORDER BY v.id LIMIT 20", item.get("groupId"), since, item.get("id"));
@@ -161,7 +165,8 @@ public class SubscriptionService {
         }
         return params.size() == 5 ? List.of() : db.rows("SELECT m.id AS message_id, m.content_text, m.sender_id, "
                 + "m.occurred_at_utc, p.display_name FROM wx_message m LEFT JOIN wx_member p ON p.account_id = m.account_id "
-                + "AND p.wechat_id = m.sender_id WHERE m.account_id = ? AND m.conversation_id = ? AND m.occurred_at_utc >= ? "
+                + "AND p.wechat_id = m.sender_id WHERE m.deleted_at IS NULL AND m.account_id = ? "
+                + "AND m.conversation_id = ? AND m.occurred_at_utc >= ? "
                 + "AND COALESCE(m.sender_id, '') <> ? AND COALESCE(m.event_kind, '') <> 'HISTORY' AND NOT EXISTS (SELECT 1 "
                 + "FROM subscription_run r WHERE r.subscription_id = ? AND r.message_id = m.id) AND " + any
                 + " ORDER BY m.id LIMIT 50", params.toArray());
@@ -174,7 +179,8 @@ public class SubscriptionService {
         if (current == null || !Db.flag(current, "enabled")) {
             return;
         }
-        long today = Db.number(db.one("SELECT COUNT(*) AS total FROM subscription_run WHERE subscription_id = ? "
+        long today = Db.number(db.one("SELECT COUNT(*) AS total FROM subscription_run WHERE deleted_at IS NULL "
+                + "AND subscription_id = ? "
                 + "AND status <> 'SKIPPED' AND created_at >= ?", item.get("id"), LocalDate.now().atStartOfDay()), "total");
         if (today >= Db.number(current, "maxRunsPerDay")) {
             record(item, hit, "SKIPPED", "已达到每天次数上限，没有处理", null);

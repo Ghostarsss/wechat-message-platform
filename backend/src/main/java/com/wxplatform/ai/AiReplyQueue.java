@@ -36,6 +36,7 @@ public class AiReplyQueue {
     public Reason enqueue(ParsedMessage message, long messageId, EventKind kind) {
         Reason reason = decide(message, kind);
         if (reason != Reason.QUEUED
+                // 已软删除的任务也算存在，避免清空后重投递重新排队。
                 || db.exists("SELECT id FROM wx_ai_reply_job WHERE message_id = ?", messageId)) {
             return reason;
         }

@@ -21,7 +21,7 @@ public class SourceReader {
 
     /** 资料当前可用：群文件取最新一版，其他资料取已发布且在有效期内的版本。 */
     static final String CURRENT_BLOCK = "((d.category = 'GROUP_FILE' AND NOT EXISTS (SELECT 1 FROM kb_version n "
-            + "WHERE n.document_id = v.document_id AND n.version_no > v.version_no)) "
+            + "WHERE n.document_id = v.document_id AND n.version_no > v.version_no AND n.deleted_at IS NULL)) "
             + "OR (v.status = 'PUBLISHED' AND (v.valid_from IS NULL OR v.valid_from <= ?) "
             + "AND (v.valid_until IS NULL OR v.valid_until > ?)))";
 
@@ -49,7 +49,7 @@ public class SourceReader {
                         + "FROM wx_message m JOIN wx_group g ON g.account_id = m.account_id "
                         + "AND g.conversation_id = m.conversation_id LEFT JOIN wx_member p "
                         + "ON p.account_id = m.account_id AND p.wechat_id = m.sender_id "
-                        + "WHERE m.id = ? AND m.content_text IS NOT NULL", id);
+                        + "WHERE m.id = ? AND m.deleted_at IS NULL AND m.content_text IS NOT NULL", id);
         // 导出前在本机改过的记录不能作为对外依据。
         if (row == null || groupId != null && (Db.number(row, "groupId") != groupId
                 || "CHANGED_LOCALLY".equals(row.get("processingStatus")))) {
@@ -73,7 +73,9 @@ public class SourceReader {
         }
         Map<String, Object> row = db.one("SELECT b.body, b.location, d.title, v.version_no, v.file_name, "
                 + "v.created_at, v.published_at, d.category FROM kb_block b JOIN kb_version v ON v.id = b.version_id "
-                + "JOIN kb_document d ON d.id = v.document_id WHERE b.id = ? AND " + CURRENT_BLOCK + audience,
+                + "JOIN kb_document d ON d.id = v.document_id WHERE b.id = ? AND v.deleted_at IS NULL "
+                + "AND (v.message_id IS NULL OR EXISTS (SELECT 1 FROM wx_message m WHERE m.id = v.message_id "
+                + "AND m.deleted_at IS NULL)) AND " + CURRENT_BLOCK + audience,
                 params.toArray());
         return row == null ? null : new Evidence("BLOCK", id, row.get("title") + "（第 " + row.get("versionNo") + " 版） · "
                 + row.get("location"), (String) row.get("body"),
@@ -133,11 +135,13 @@ public class SourceReader {
         List<Map<String, Object>> rows = switch (kind) {
             case "MESSAGE" -> db.rows("(SELECT m.id, m.occurred_at_utc FROM wx_message m JOIN wx_message c ON c.id = ? "
                     + "AND m.account_id = c.account_id AND m.conversation_id = c.conversation_id "
-                    + "WHERE (m.occurred_at_utc, m.id) < (c.occurred_at_utc, c.id) AND m.content_text IS NOT NULL "
+                    + "WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL "
+                    + "AND (m.occurred_at_utc, m.id) < (c.occurred_at_utc, c.id) AND m.content_text IS NOT NULL "
                     + "ORDER BY m.occurred_at_utc DESC, m.id DESC LIMIT 5) UNION ALL "
                     + "(SELECT m.id, m.occurred_at_utc FROM wx_message m JOIN wx_message c ON c.id = ? "
                     + "AND m.account_id = c.account_id AND m.conversation_id = c.conversation_id "
-                    + "WHERE (m.occurred_at_utc, m.id) >= (c.occurred_at_utc, c.id) AND m.content_text IS NOT NULL "
+                    + "WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL "
+                    + "AND (m.occurred_at_utc, m.id) >= (c.occurred_at_utc, c.id) AND m.content_text IS NOT NULL "
                     + "ORDER BY m.occurred_at_utc, m.id LIMIT 6) ORDER BY occurred_at_utc, id", id, id);
             case "BLOCK" -> db.rows("SELECT b.id FROM kb_block b JOIN kb_block c ON c.id = ? "
                     + "AND b.version_id = c.version_id WHERE b.seq BETWEEN c.seq - 2 AND c.seq + 2 ORDER BY b.seq", id);

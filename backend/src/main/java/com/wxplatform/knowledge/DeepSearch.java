@@ -117,8 +117,10 @@ public class DeepSearch {
         if (name.equals("compare")) {
             Map<String, Object> pair = !item.kind().equals("BLOCK") ? null : db.one("SELECT v.id, (SELECT o.id "
                     + "FROM kb_version o WHERE o.document_id = v.document_id AND o.version_no < v.version_no "
+                    + "AND o.deleted_at IS NULL "
                     + "AND o.status <> 'WITHDRAWN' ORDER BY o.version_no DESC LIMIT 1) AS before_id "
-                    + "FROM kb_block b JOIN kb_version v ON v.id = b.version_id WHERE b.id = ?", item.id());
+                    + "FROM kb_block b JOIN kb_version v ON v.id = b.version_id WHERE b.id = ? "
+                    + "AND v.deleted_at IS NULL", item.id());
             if (pair == null || pair.get("beforeId") == null) {
                 return "这条资料没有上一版";
             }

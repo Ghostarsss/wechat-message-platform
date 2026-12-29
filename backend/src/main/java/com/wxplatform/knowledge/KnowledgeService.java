@@ -56,7 +56,9 @@ public class KnowledgeService {
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> documents = db.rows("SELECT d.*, p.name AS project_name, g.display_name AS group_name "
                 + "FROM kb_document d LEFT JOIN wx_project p ON p.id = d.project_id "
-                + "LEFT JOIN wx_group g ON g.id = d.group_id ORDER BY d.id DESC LIMIT 300");
+                + "LEFT JOIN wx_group g ON g.id = d.group_id WHERE d.category <> 'GROUP_FILE' "
+                + "OR EXISTS (SELECT 1 FROM kb_version v WHERE v.document_id = d.id AND v.deleted_at IS NULL) "
+                + "ORDER BY d.id DESC LIMIT 300");
         for (Map<String, Object> document : documents) {
             document.put("groupIds", db.rows("SELECT group_id FROM kb_document_group WHERE document_id = ?",
                     document.get("id")).stream().map(row -> row.get("groupId")).toList());
@@ -64,6 +66,7 @@ public class KnowledgeService {
                     + "v.message_id, v.valid_from, v.valid_until, v.published_by, v.published_at, v.parse_status, "
                     + "v.parse_error, v.created_by, v.created_at, (SELECT COUNT(*) FROM kb_block b "
                     + "WHERE b.version_id = v.id) AS block_count FROM kb_version v WHERE v.document_id = ? "
+                    + "AND v.deleted_at IS NULL "
                     + "ORDER BY v.version_no DESC LIMIT 20", document.get("id")));
         }
         return documents;
@@ -75,14 +78,14 @@ public class KnowledgeService {
     }
 
     private List<Map<String, Object>> rows(long versionId) {
-        if (!db.exists("SELECT id FROM kb_version WHERE id = ? AND parse_status = 'PARSED'", versionId)) {
+        if (!db.exists("SELECT id FROM kb_version WHERE id = ? AND deleted_at IS NULL AND parse_status = 'PARSED'", versionId)) {
             throw ApiException.badRequest("文件还没有解析完成");
         }
         return db.rows("SELECT location, data_json FROM kb_block WHERE version_id = ? ORDER BY seq", versionId);
     }
 
     public Map<String, Object> version(long id) {
-        Map<String, Object> version = db.one("SELECT * FROM kb_version WHERE id = ?", id);
+        Map<String, Object> version = db.one("SELECT * FROM kb_version WHERE id = ? AND deleted_at IS NULL", id);
         if (version == null) {
             throw ApiException.notFound("资料版本不存在");
         }
@@ -196,7 +199,7 @@ public class KnowledgeService {
     }
 
     private void reindex(long documentId) {
-        db.rows("SELECT id FROM kb_version WHERE document_id = ?", documentId)
+        db.rows("SELECT id FROM kb_version WHERE document_id = ? AND deleted_at IS NULL", documentId)
                 .forEach(row -> search.version(Db.number(row, "id")));
     }
 
@@ -211,9 +214,10 @@ public class KnowledgeService {
     public void work() {
         collectGroupFiles();
         for (Map<String, Object> version : db.rows("SELECT id, storage_path, file_name, parse_attempts FROM kb_version "
-                + "WHERE parse_status = 'PENDING' ORDER BY id LIMIT 20")) {
+                + "WHERE deleted_at IS NULL AND parse_status = 'PENDING' ORDER BY id LIMIT 20")) {
             parse(version);
         }
+        // 只删没有任何版本行的群文件资料；软删除的版本行还在，不会被这里物理删除。
         db.update("DELETE FROM kb_document WHERE category = 'GROUP_FILE' "
                 + "AND NOT EXISTS (SELECT 1 FROM kb_version v WHERE v.document_id = kb_document.id)");
     }
@@ -223,7 +227,8 @@ public class KnowledgeService {
         for (Map<String, Object> file : db.rows("SELECT a.id, a.message_id, a.original_name, a.storage_path, a.sha256, "
                 + "a.size_bytes, g.id AS group_id FROM wx_attachment a JOIN wx_message m ON m.id = a.message_id "
                 + "JOIN wx_group g ON g.account_id = m.account_id AND g.conversation_id = m.conversation_id "
-                + "LEFT JOIN kb_version v ON v.attachment_id = a.id WHERE a.media_kind = 'FILE' AND a.status = 'SUCCESS' "
+                + "LEFT JOIN kb_version v ON v.attachment_id = a.id WHERE a.deleted_at IS NULL AND m.deleted_at IS NULL "
+                + "AND a.media_kind = 'FILE' AND a.status = 'SUCCESS' "
                 + "AND v.id IS NULL AND LOWER(SUBSTRING_INDEX(a.original_name, '.', -1)) "
                 + "IN ('xlsx', 'xls', 'csv', 'docx', 'pptx', 'pdf', 'md', 'txt') "
                 + "ORDER BY m.occurred_at_utc, a.id LIMIT 100")) {
@@ -262,7 +267,7 @@ public class KnowledgeService {
             }
             DocumentParser.Result result = DocumentParser.parse(file, extension((String) version.get("fileName")));
             transaction.executeWithoutResult(status -> {
-                if (db.one("SELECT id FROM kb_version WHERE id = ? FOR UPDATE", id) == null) {
+                if (db.one("SELECT id FROM kb_version WHERE id = ? AND deleted_at IS NULL FOR UPDATE", id) == null) {
                     return;
                 }
                 db.update("DELETE FROM kb_block WHERE version_id = ?", id);
