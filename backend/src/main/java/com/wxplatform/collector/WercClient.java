@@ -539,6 +539,83 @@ public class WercClient {
         return new MomentAuthors(authors, scanned, complete);
     }
 
+    /** 朋友圈媒体 manifest：采集端按 anchor+slot+variant 载入/复用缓存后返回。 */
+    public record MomentMedia(String id, String mime, String fileName, long size) {
+    }
+
+    /**
+     * Load one moments media item on the collector (POST /moments/media).
+     * Needs moments:read + media:read on the token. The selection anchor
+     * comes from a LiveMoment row (id/row_id/username); variant is
+     * original/thumbnail/live_video. Retries once with a fresh view when
+     * the cached window went stale.
+     */
+    public MomentMedia momentMedia(String snsId, String rowId, String username,
+                                   int slot, String variant) {
+        try {
+            return momentMediaOnce(prepareLiveView().viewId(), snsId, rowId, username, slot, variant);
+        } catch (RuntimeException e) {
+            if (!isStaleView(e)) {
+                throw e;
+            }
+            invalidateLiveView();
+            return momentMediaOnce(prepareLiveView().viewId(), snsId, rowId, username, slot, variant);
+        }
+    }
+
+    private MomentMedia momentMediaOnce(String viewId, String snsId, String rowId,
+                                        String username, int slot, String variant) {
+        Map<String, Object> anchor = new LinkedHashMap<>();
+        anchor.put("id", snsId);
+        anchor.put("row_id", rowId);
+        anchor.put("username", username);
+        Map<String, Object> selection = new LinkedHashMap<>();
+        selection.put("anchor", anchor);
+        selection.put("slot", slot);
+        selection.put("variant", variant);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("account_id", properties.getAccountId());
+        body.put("view_id", viewId);
+        body.put("selection", selection);
+        body.put("request_id", UUID.randomUUID().toString());
+        JsonNode result = postJson("/api/v1/moments/media", body).block();
+        String id = result == null ? "" : result.path("id").asString("");
+        if (id.isBlank()) {
+            throw new WercApiException(502, "采集端没有返回朋友圈媒体标识", true,
+                    "COLLECTOR_EMPTY");
+        }
+        return new MomentMedia(id, result.path("mime").asString("application/octet-stream"),
+                result.path("file_name").asString("moment-media"),
+                result.path("size").asLong(0));
+    }
+
+    /**
+     * Stream moments media bytes (POST /moments/media/content). Same
+     * consume-inside-handler rule as {@link #downloadMedia}.
+     */
+    public <T> Mono<T> downloadMomentMedia(String mediaId,
+                                           Function<MediaDownload, T> handler) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("account_id", properties.getAccountId());
+        body.put("id", mediaId);
+        return webClient.post()
+                .uri("/api/v1/moments/media/content")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .accept(MediaType.ALL)
+                .exchangeToMono(response -> {
+                    if (response.statusCode().isError()) {
+                        return toError(response).flatMap(Mono::error);
+                    }
+                    MediaDownload download = new MediaDownload(
+                            response.headers().asHttpHeaders(),
+                            response.bodyToFlux(DataBuffer.class));
+                    return Mono.fromCallable(() -> handler.apply(download))
+                            .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+                })
+                .timeout(Duration.ofMinutes(5));
+    }
+
     private Mono<JsonNode> postJson(String path, Map<String, Object> body) {
         return webClient.post()
                 .uri(path)

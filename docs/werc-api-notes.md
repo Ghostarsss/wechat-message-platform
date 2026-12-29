@@ -138,6 +138,14 @@ WeChatBot v1.2.16 契约明确提供：
 - `GET /api/admin/moments/authors`：作者候选，从朋友圈列表分页聚合
   （username/昵称/企微标记/条数，最多 20 页；动态本身不带作者昵称，
   昵称仅在同 username 出现在点赞/评论时补齐，可能为 null）。
+- `GET /api/admin/moments/media?id=&rowId=&username=&slot=&variant=&download=`：
+  朋友圈图片/视频代理。后台按动态 anchor（列表行 `anchor.id/row_id/username`）
+  + `slot`（`details.media[].slot`）+ `variant`（`thumbnail|original|live_video`，
+  实况图视频段）调采集端 `POST /api/v1/moments/media` 载入（令牌需
+  `moments:read` + `media:read`）拿 manifest，再 `POST /api/v1/moments/media/content`
+  流式转发字节；`download=1` 为附件下载，否则 inline 供 img/video 播放。
+  媒体直链/密钥不离开采集端。评论/点赞在列表与详情直接渲染
+  （`details.likes/comments`，仅本地缓存到的互动）。
 
 ## 语音回填错误码
 
