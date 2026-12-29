@@ -16,6 +16,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +47,100 @@ class CollectorSyncTest {
         assertEquals("123", client.momentDetail("view-1", "123").block()
                 .path("anchor").path("id").asString());
         assertEquals("/api/v1/moments/live/detail", seen.get().url().getPath());
+    }
+
+    private static ClientResponse json(HttpStatus status, String body) {
+        return ClientResponse.create(status)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .body(body)
+                .build();
+    }
+
+    @Test
+    void liveViewIsPreparedOnceAndCached() {
+        WercProperties properties = new WercProperties();
+        properties.setAccountId("acct_test");
+        List<String> paths = new ArrayList<>();
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://collector.test")
+                .exchangeFunction(request -> {
+                    paths.add(request.url().getPath());
+                    return Mono.just(json(HttpStatus.OK,
+                            "{\"view_id\":\"view-1\",\"expires_in_seconds\":120,"
+                                    + "\"mode\":\"live_bounded_result_view\"}"));
+                })
+                .build();
+        WercClient client = TestWercClients.create(properties, webClient);
+        assertEquals("view-1", client.prepareLiveView().viewId());
+        assertEquals("view-1", client.prepareLiveView().viewId());
+        assertEquals(List.of("/api/v1/live/prepare"), paths);
+    }
+
+    @Test
+    void staleViewIsRepreparedAndRetriedOnce() {
+        WercProperties properties = new WercProperties();
+        properties.setAccountId("acct_test");
+        List<String> paths = new ArrayList<>();
+        int[] prepares = {0};
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://collector.test")
+                .exchangeFunction(request -> {
+                    String path = request.url().getPath();
+                    paths.add(path);
+                    if (path.endsWith("/live/prepare")) {
+                        return Mono.just(json(HttpStatus.OK,
+                                "{\"view_id\":\"view-" + (++prepares[0])
+                                        + "\",\"expires_in_seconds\":120,\"mode\":\"m\"}"));
+                    }
+                    if (prepares[0] == 1) {
+                        return Mono.just(json(HttpStatus.CONFLICT,
+                                "{\"error\":{\"code\":\"CURSOR_STALE\","
+                                        + "\"message\":\"stale\",\"retryable\":true}}"));
+                    }
+                    return Mono.just(json(HttpStatus.OK, "{\"rows\":[],\"next\":null}"));
+                })
+                .build();
+        WercClient client = TestWercClients.create(properties, webClient);
+        assertEquals(0, client.momentsPageAuto(null, null).path("rows").size());
+        assertEquals(List.of("/api/v1/live/prepare", "/api/v1/moments/live",
+                "/api/v1/live/prepare", "/api/v1/moments/live"), paths);
+    }
+
+    @Test
+    void momentAuthorsAggregateCountsEnterpriseAndNickname() {
+        WercProperties properties = new WercProperties();
+        properties.setAccountId("acct_test");
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://collector.test")
+                .exchangeFunction(request -> {
+                    if (request.url().getPath().endsWith("/live/prepare")) {
+                        return Mono.just(json(HttpStatus.OK,
+                                "{\"view_id\":\"view-1\",\"expires_in_seconds\":120,"
+                                        + "\"mode\":\"m\"}"));
+                    }
+                    return Mono.just(json(HttpStatus.OK, """
+                            {"rows":[
+                              {"anchor":{"username":"alice"},
+                               "content":{"details":{"likes":[
+                                 {"username":"alice","nickname":"Alice L"}],
+                                 "comments":[]}}},
+                              {"anchor":{"username":"bob@openim"},"content":null},
+                              {"anchor":{"username":"alice"},"content":null}],
+                             "next":null,"scanned":3}"""));
+                })
+                .build();
+        WercClient client = TestWercClients.create(properties, webClient);
+        WercClient.MomentAuthors result = client.momentAuthors(20);
+        assertTrue(result.complete());
+        assertEquals(3, result.scanned());
+        assertEquals(2, result.authors().size());
+        assertEquals("alice", result.authors().get(0).username());
+        assertEquals("Alice L", result.authors().get(0).nickname());
+        assertEquals(2, result.authors().get(0).count());
+        assertFalse(result.authors().get(0).enterprise());
+        assertEquals("bob@openim", result.authors().get(1).username());
+        assertTrue(result.authors().get(1).enterprise());
+        assertNull(result.authors().get(1).nickname());
     }
 
     @Test

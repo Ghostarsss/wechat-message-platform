@@ -19,10 +19,14 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
-import java.util.function.Function;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Thin client for the WeRC local HTTP API. Sending uses messages/send-text
@@ -322,8 +326,9 @@ public class WercClient {
 
     /**
      * One page of the local moments cache. Requires moments:read on the
-     * collector token and a view_id from a live window already open in
-     * WeChat-Reception; the collector does not fetch from WeChat servers.
+     * collector token and a view_id from a live window (see
+     * {@link #prepareLiveView()}); the collector does not fetch from
+     * WeChat servers.
      */
     public Mono<JsonNode> momentsPage(String viewId, String cursor, MomentQuery query) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -343,6 +348,149 @@ public class WercClient {
         body.put("sns_id", snsId);
         body.put("request_id", UUID.randomUUID().toString());
         return postJson("/api/v1/moments/live/detail", body);
+    }
+
+    /** A live-read window opened on the collector; usable until {@code usableUntil}. */
+    public record LiveView(String viewId, String mode, Instant usableUntil) {
+    }
+
+    private volatile LiveView cachedView;
+
+    /**
+     * Open (or reuse) a live-read window via POST /api/v1/live/prepare.
+     * Needs moments:read or sessions:read on the collector token. The
+     * collector window lives ~120s; the cache is dropped 60s before
+     * expiry so callers never ride a nearly-dead view. Blocking: callers
+     * here already block on collector reads.
+     */
+    public synchronized LiveView prepareLiveView() {
+        LiveView cached = cachedView;
+        if (cached != null && Instant.now().isBefore(cached.usableUntil())) {
+            return cached;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("account_id", properties.getAccountId());
+        body.put("request_id", UUID.randomUUID().toString());
+        body.put("single", false);
+        JsonNode result = postJson("/api/v1/live/prepare", body).block();
+        String viewId = result == null ? "" : result.path("view_id").asString("");
+        if (viewId.isBlank()) {
+            throw new WercApiException(502, "采集端没有返回实时窗口 view_id", true,
+                    "COLLECTOR_EMPTY");
+        }
+        long expires = result.path("expires_in_seconds").asLong(0);
+        // 提前 60 秒失效；窗口本身不足 60 秒时用一半寿命，避免每次调用都重开。
+        long usable = expires > 60 ? expires - 60 : Math.max(1, expires / 2);
+        LiveView view = new LiveView(viewId, result.path("mode").asString(""),
+                Instant.now().plusSeconds(usable));
+        cachedView = view;
+        log.info("WeRC live view prepared mode={} expiresInSeconds={} usableSeconds={}",
+                view.mode(), expires, usable);
+        return view;
+    }
+
+    /** Drop the cached window, e.g. after the collector reports it stale. */
+    public synchronized void invalidateLiveView() {
+        cachedView = null;
+    }
+
+    private static boolean isStaleView(Throwable error) {
+        return error instanceof WercApiException api
+                && "CURSOR_STALE".equals(api.getCode());
+    }
+
+    /**
+     * Moments page with an auto-prepared view. On a stale-view error the
+     * cache is cleared and the first page is retried once with a fresh
+     * window; a cursor is bound to its original window, so cursor pages
+     * are not retried (the caller restarts from the first page).
+     */
+    public JsonNode momentsPageAuto(String cursor, MomentQuery query) {
+        try {
+            return momentsPage(prepareLiveView().viewId(), cursor, query).block();
+        } catch (RuntimeException e) {
+            if (!isStaleView(e)) {
+                throw e;
+            }
+            invalidateLiveView();
+            if (cursor != null) {
+                throw e;
+            }
+            log.info("WeRC live view stale, repreparing and retrying moments page once");
+            return momentsPage(prepareLiveView().viewId(), null, query).block();
+        }
+    }
+
+    /** Moment detail with an auto-prepared view; retries once on stale view. */
+    public JsonNode momentDetailAuto(String snsId) {
+        try {
+            return momentDetail(prepareLiveView().viewId(), snsId).block();
+        } catch (RuntimeException e) {
+            if (!isStaleView(e)) {
+                throw e;
+            }
+            invalidateLiveView();
+            log.info("WeRC live view stale, repreparing and retrying moment detail once");
+            return momentDetail(prepareLiveView().viewId(), snsId).block();
+        }
+    }
+
+    /** Author candidate aggregated from cached moments. */
+    public record MomentAuthor(String username, String nickname, boolean enterprise,
+                               long count) {
+    }
+
+    public record MomentAuthors(List<MomentAuthor> authors, long scanned, boolean complete) {
+    }
+
+    /**
+     * Aggregate authors by paging the moments cache (newest first), up to
+     * {@code maxPages} pages. Chosen over the contacts endpoint: it needs
+     * only moments:read (contacts needs contacts:read) and lists exactly
+     * the authors present in the cache, with counts. Moment rows carry no
+     * author nickname, so nickname is filled opportunistically from
+     * like/comment interactions by the same username when seen, else null.
+     */
+    public MomentAuthors momentAuthors(int maxPages) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        Map<String, String> nicknames = new LinkedHashMap<>();
+        long scanned = 0;
+        boolean complete = false;
+        String cursor = null;
+        for (int page = 0; page < Math.max(1, maxPages); page++) {
+            JsonNode result = momentsPageAuto(cursor, null);
+            if (result == null) {
+                break;
+            }
+            scanned += result.path("scanned").asLong(0);
+            for (JsonNode row : result.path("rows")) {
+                String username = row.path("anchor").path("username").asString("");
+                if (!username.isBlank()) {
+                    counts.merge(username, 1L, Long::sum);
+                }
+                JsonNode details = row.path("content").path("details");
+                for (String kind : List.of("likes", "comments")) {
+                    for (JsonNode interaction : details.path(kind)) {
+                        String user = interaction.path("username").asString("");
+                        String nickname = interaction.path("nickname").asString("");
+                        if (!user.isBlank() && !nickname.isBlank()) {
+                            nicknames.putIfAbsent(user, nickname);
+                        }
+                    }
+                }
+            }
+            cursor = result.path("next").isString() ? result.path("next").asString() : null;
+            if (cursor == null || cursor.isBlank()) {
+                complete = true;
+                break;
+            }
+        }
+        List<MomentAuthor> authors = new ArrayList<>();
+        counts.forEach((username, count) -> authors.add(new MomentAuthor(username,
+                nicknames.get(username), username.endsWith("@openim"), count)));
+        authors.sort(Comparator.comparingLong(MomentAuthor::count).reversed()
+                .thenComparing(MomentAuthor::username));
+        return new MomentAuthors(authors, scanned, complete);
     }
 
     private Mono<JsonNode> postJson(String path, Map<String, Object> body) {

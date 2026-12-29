@@ -1,21 +1,19 @@
 'use strict';
 /* Moments tab: reads the collector's local SNS cache via
-   /api/admin/moments/live (+ /live/detail). account_id is server-side
-   (collector properties); viewId must come from a live window already
-   open in WeChat-Reception, so it is entered once and kept in
-   localStorage. Media entries carry no URLs (collector whitelist),
-   so they render as placeholders. */
+   /api/admin/moments/live (+ /live/detail, /authors). account_id and
+   the collector live-window view_id are handled server-side (the
+   backend prepares and caches the view), so nothing is entered here.
+   Media entries carry no URLs (collector whitelist), so they render
+   as placeholders. */
 Admin.addTab({
   id: 'moments', title: '朋友圈',
   async render() {
-    const {h, api, notice, field, checkbox, panel, tag, button} = Admin;
-    const VIEW_KEY = 'momentsViewId';
+    const {h, api, notice, field, select, checkbox, panel, tag, button} = Admin;
     let cursor = null;
     let loading = false;
 
-    const viewId = h('input', {maxLength: 256, autocomplete: 'off', placeholder: '采集端实时窗口 view_id',
-      value: localStorage.getItem(VIEW_KEY) || ''});
-    const author = h('input', {maxLength: 256, autocomplete: 'off', placeholder: '作者账号（username），留空为全部'});
+    const author = select([{value: '', label: '全部作者'}]);
+    const authorHint = h('small', {}, '正在加载作者候选…');
     const keyword = h('input', {maxLength: 512, autocomplete: 'off', placeholder: '正文关键词，可留空'});
     const enterprise = checkbox('仅企业微信联系人', false);
 
@@ -79,7 +77,7 @@ Admin.addTab({
       if (control) control.disabled = true;
       try {
         const moment = await api('/api/admin/moments/live/detail', 'POST',
-          {viewId: viewId.value.trim(), snsId: String(snsId)});
+          {snsId: String(snsId)});
         renderDetail(moment);
       } catch (error) {
         notice('读取动态详情失败：' + error.message, true);
@@ -110,14 +108,8 @@ Admin.addTab({
     }
 
     async function load(first) {
-      const id = viewId.value.trim();
-      if (!id) {
-        status.textContent = '请先填写采集端实时窗口的 view_id（在 WeChat-Reception 打开实时窗口后取得），再查询。';
-        return;
-      }
       if (loading) return;
       loading = true;
-      localStorage.setItem(VIEW_KEY, id);
       if (first) {
         cursor = null;
         list.replaceChildren(h('p', {class: 'empty'}, '正在读取朋友圈…'));
@@ -127,11 +119,11 @@ Admin.addTab({
       moreBtn.disabled = true;
       try {
         const body = first
-          ? {viewId: id, query: {
+          ? {query: {
               text: keyword.value.trim() || null,
-              author: author.value.trim() || null,
+              author: author.value || null,
               authorEnterpriseOnly: enterprise.input.checked}}
-          : {viewId: id, cursor};
+          : {cursor};
         const page = await api('/api/admin/moments/live', 'POST', body);
         const rows = page?.rows || [];
         if (first) list.replaceChildren();
@@ -157,15 +149,32 @@ Admin.addTab({
     }
 
     const searchBtn = button('查询朋友圈', () => load(true), 'primary');
+    const authorOption = a => ({
+      value: a.username,
+      label: (a.nickname ? a.nickname + '（' + a.username + '）' : a.username)
+        + (a.enterprise ? ' · 企业微信' : '') + ' · ' + a.count + ' 条'});
+    async function loadAuthors() {
+      try {
+        const data = await api('/api/admin/moments/authors');
+        const chosen = author.value;
+        author.replaceChildren(...[{value: '', label: '全部作者'},
+          ...(data?.authors || []).map(authorOption)]
+          .map(o => h('option', {value: o.value}, o.label)));
+        author.value = chosen;
+        authorHint.textContent = '候选来自本地缓存朋友圈聚合（扫描 ' + (data?.scanned ?? 0) + ' 条'
+          + (data?.complete === false ? '，未扫完，可能还有更多作者' : '') + '）。';
+      } catch (error) {
+        authorHint.textContent = '作者候选加载失败：' + error.message + '（仍可查全部作者）';
+      }
+    }
+
     const filters = h('form', {class: 'form', onsubmit: e => { e.preventDefault(); load(true); }},
-      field('实时窗口 view_id', viewId, '采集端 WeChat-Reception 打开实时窗口后取得；账号由后台配置决定。填一次会记住。'),
-      field('作者', author, '填好友 username 精确筛选；企微联系人形如 xxx@openim。'),
+      h('label', {class: 'field'}, '作者', author, authorHint),
       field('关键词', keyword),
       h('div', {class: 'field'}, enterprise.node),
       h('div', {class: 'actions wide'}, searchBtn, moreBtn));
 
-    if (viewId.value.trim()) queueMicrotask(() => load(true));
-    else status.textContent = '填写 view_id 后点“查询朋友圈”。读取的是采集端本地缓存，不是向微信服务器实时拉取。';
+    queueMicrotask(() => { loadAuthors(); load(true); });
 
     return [panel('朋友圈', '读取采集端本地已缓存的朋友圈动态（需采集端令牌具备 moments:read）。手机/微信里没刷到过的动态本地没有。',
       filters, status, list),

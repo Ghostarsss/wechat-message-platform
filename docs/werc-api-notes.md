@@ -127,12 +127,17 @@ WeChatBot v1.2.16 契约明确提供：
 
 ## 朋友圈（WeChat-Reception 本地缓存）
 
-后台管理接口透传采集端朋友圈读取（令牌需 `moments:read`，且采集端已打开
-实时窗口，`viewId` 由调用方传入；只读本地缓存，不向微信服务器拉取）：
+后台管理接口透传采集端朋友圈读取（令牌需 `moments:read`；实时窗口
+`view_id` 由后台经采集端 `POST /api/v1/live/prepare`（需 `moments:read`
+或 `sessions:read` 任一）自动获取并缓存，提前 60 秒失效、过期清缓存
+重试一次，前端不再传入；只读本地缓存，不向微信服务器拉取）：
 
-- `POST /api/admin/moments/live`：`{viewId, cursor?, query?{text,author,from,until,contentType,id,authorEnterpriseOnly}}`，
+- `POST /api/admin/moments/live`：`{cursor?, query?{text,author,from,until,contentType,id,authorEnterpriseOnly}}`，
   `authorEnterpriseOnly=true` 只看企业微信联系人（`@openim`），`id` 按动态 ID 过滤。
-- `POST /api/admin/moments/live/detail`：`{viewId, snsId}` 按 ID 查一条，缓存没有返回 404。
+- `POST /api/admin/moments/live/detail`：`{snsId}` 按 ID 查一条，缓存没有返回 404。
+- `GET /api/admin/moments/authors`：作者候选，从朋友圈列表分页聚合
+  （username/昵称/企微标记/条数，最多 20 页；动态本身不带作者昵称，
+  昵称仅在同 username 出现在点赞/评论时补齐，可能为 null）。
 
 ## 语音回填错误码
 
