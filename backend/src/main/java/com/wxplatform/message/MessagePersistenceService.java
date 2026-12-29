@@ -108,6 +108,10 @@ public class MessagePersistenceService {
 
     @Transactional(rollbackFor = Exception.class)
     public SaveResult save(ParsedMessage parsed, String instance, EventKind kind) {
+        if ("EMPTY_APP_OBSERVATION".equals(parsed.processingStatus())) {
+            cursorMapper.advance(parsed.accountId(), instance, parsed.position());
+            return new SaveResult(Outcome.SKIPPED, "EMPTY_APP_OBSERVATION", null, null);
+        }
         WxMessage existing = messageMapper.selectBySource(parsed.accountId(), instance, parsed.position());
         if (existing == null) {
             String refused = groupService.refusal(parsed);

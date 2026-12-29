@@ -20,6 +20,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.function.Function;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -288,6 +289,73 @@ public class WercClient {
                 .map(body -> new SendReply(response.statusCode().value(), body));
     }
 
+    /** Collector error code from a JSON error body, e.g. VOICE_NOT_FOUND. */
+    static String errorCode(String body) {
+        if (body == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"code\"\\s*:\\s*\"([A-Z][A-Z0-9_]{2,80})\"")
+                .matcher(body);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /**
+     * Moments query mirroring the collector MomentQuery. id filters one
+     * moment; authorEnterpriseOnly keeps only enterprise-WeChat contacts
+     * (username ends with @openim). Null fields are omitted.
+     */
+    public record MomentQuery(String text, String author, Long from, Long until,
+                              Integer contentType, String id, boolean authorEnterpriseOnly) {
+        Map<String, Object> toBody() {
+            Map<String, Object> query = new LinkedHashMap<>();
+            query.put("text", text == null ? "" : text);
+            query.put("author", author);
+            query.put("from", from);
+            query.put("until", until);
+            query.put("content_type", contentType);
+            query.put("id", id);
+            query.put("author_enterprise_only", authorEnterpriseOnly);
+            return query;
+        }
+    }
+
+    /**
+     * One page of the local moments cache. Requires moments:read on the
+     * collector token and a view_id from a live window already open in
+     * WeChat-Reception; the collector does not fetch from WeChat servers.
+     */
+    public Mono<JsonNode> momentsPage(String viewId, String cursor, MomentQuery query) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("account_id", properties.getAccountId());
+        body.put("view_id", viewId);
+        body.put("cursor", cursor);
+        body.put("query", cursor == null && query != null ? query.toBody() : null);
+        body.put("request_id", UUID.randomUUID().toString());
+        return postJson("/api/v1/moments/live", body);
+    }
+
+    /** One moment by sns id from the local cache; 404 when not cached. */
+    public Mono<JsonNode> momentDetail(String viewId, String snsId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("account_id", properties.getAccountId());
+        body.put("view_id", viewId);
+        body.put("sns_id", snsId);
+        body.put("request_id", UUID.randomUUID().toString());
+        return postJson("/api/v1/moments/live/detail", body);
+    }
+
+    private Mono<JsonNode> postJson(String path, Map<String, Object> body) {
+        return webClient.post()
+                .uri(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(JsonNode.class)
+                .timeout(Duration.ofSeconds(60));
+    }
+
     private static String maskAccount(String accountId) {
         if (accountId == null || accountId.length() <= 4) {
             return "****";
@@ -319,8 +387,10 @@ public class WercClient {
                     // but the collector still retries slowly in case the user
                     // re-authorizes. 429 = another media download in progress.
                     boolean retryable = status != 422 && (status != 404 || notFoundRetryable);
+                    String code = errorCode(body);
+                    String label = code == null ? "" : " [" + code + "]";
                     return new WercApiException(status,
-                            "WeRC HTTP " + status + ": " + snippet, retryable);
+                            "WeRC HTTP " + status + label + ": " + snippet, retryable, code);
                 });
     }
 }

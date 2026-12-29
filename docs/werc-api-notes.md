@@ -124,3 +124,23 @@ WeChatBot v1.2.16 契约明确提供：
 - Java 在 WAV 附件下载成功后异步调用该接口，成功文本写入 `wx_message.content_text`，并将处理状态更新为 `TRANSCRIBED`。识别失败不影响消息和音频入库。
 - 工作台每 4 秒静默刷新消息、每 20 秒刷新会话列表；保留已有行节点，不清空表格，因此不会整页闪屏。
 - 识别结果为机器转写，重要客户信息仍应人工校对。
+
+## 朋友圈（WeChat-Reception 本地缓存）
+
+后台管理接口透传采集端朋友圈读取（令牌需 `moments:read`，且采集端已打开
+实时窗口，`viewId` 由调用方传入；只读本地缓存，不向微信服务器拉取）：
+
+- `POST /api/admin/moments/live`：`{viewId, cursor?, query?{text,author,from,until,contentType,id,authorEnterpriseOnly}}`，
+  `authorEnterpriseOnly=true` 只看企业微信联系人（`@openim`），`id` 按动态 ID 过滤。
+- `POST /api/admin/moments/live/detail`：`{viewId, snsId}` 按 ID 查一条，缓存没有返回 404。
+
+## 语音回填错误码
+
+采集端语音读取失败带 `VOICE_*` 错误码，后台透传到附件 `last_error` 并据此重试：
+`VOICE_NOT_FOUND` / `VOICE_MEDIA_DB_NOT_FOUND` / `VOICE_CONTEXT_CHANGED` 可重试
+（在微信里播放后或绑定数据源后可能恢复）；`VOICE_DB_DECRYPT_FAILED` /
+`VOICE_DB_SCHEMA_UNSUPPORTED` / `VOICE_ANCHOR_MISMATCH` / `VOICE_SILK_INVALID` /
+`VOICE_SOURCE_AMBIGUOUS` 不重试，附件标 `UNSUPPORTED`。
+
+文件消息中间阶段的空观测（type 49、无文件名无卡片）采集端已抑制，
+后台解析层再防一层：标记 `EMPTY_APP_OBSERVATION` 并跳过入库、推进游标。

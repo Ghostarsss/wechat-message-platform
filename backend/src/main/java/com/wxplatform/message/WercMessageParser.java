@@ -84,7 +84,15 @@ public class WercMessageParser {
 
         String contentText = extractContentText(root, message, messageType);
         MessageTime occurred = MessageTime.of(text(payload, "observed_at"));
-        String processingStatus = "STORED";
+        // File messages are observed mid-sync before name/descriptor exist;
+        // the collector suppresses these, and this is the backend guard so
+        // an empty "file or app message" row never lands in the timeline.
+        boolean emptyAppObservation = messageType == 49
+                && (appSubtype == null || appSubtype == 6)
+                && text(root.path("file"), "name") == null
+                && firstNonBlank(text(root.path("card"), "text"),
+                        text(root.path("card"), "title")) == null;
+        String processingStatus = emptyAppObservation ? "EMPTY_APP_OBSERVATION" : "STORED";
         ParsedMessage.AttachmentHint attachment = attachmentHint(root, messageType, appSubtype);
 
         return new ParsedMessage(
@@ -147,7 +155,7 @@ public class WercMessageParser {
             case 49:
                 // App card subtype 6 is a file attachment; WeRC also exposes
                 // structured file metadata when it can extract it.
-                if ((appSubtype != null && appSubtype == 6) || name != null) {
+                if (name != null) {
                     return new ParsedMessage.AttachmentHint("FILE", name, extension, size);
                 }
                 return null;
