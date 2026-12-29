@@ -41,7 +41,9 @@ public class MomentsAdminController {
                     id,
                     Inputs.flag(q, "authorEnterpriseOnly", false));
         }
-        return call(() -> werc.momentsPage(viewId, cursor, query).block());
+        // Capture an effectively-final reference for the lambda.
+        WercClient.MomentQuery finalQuery = query;
+        return call(() -> werc.momentsPage(viewId, cursor, finalQuery).block());
     }
 
     @PostMapping("/live/detail")
