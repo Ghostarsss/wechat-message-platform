@@ -29,10 +29,18 @@ import java.util.Map;
 @RequestMapping("/api/admin/moments")
 public class MomentsAdminController {
 
-    /** 作者聚合最多翻的页数（每页 30 条），避免缓存很大时无限扫描。 */
-    private static final int AUTHOR_MAX_PAGES = 20;
+    /**
+     * 作者聚合最多翻的页数（采集端每页 30 条）。原 20 页=顺序扫
+     * 600 条、每次进朋友圈页都重扫，拖慢首屏；限 5 页=150 条，
+     * 覆盖近期作者足够，complete=false 时前端会注明可能不全。
+     * 结果再缓存 5 分钟，重复打开不重扫。
+     */
+    private static final int AUTHOR_MAX_PAGES = 5;
+    private static final long AUTHORS_CACHE_MILLIS = 5 * 60 * 1000L;
 
     private final WercClient werc;
+    private volatile Map<String, Object> authorsCache;
+    private volatile long authorsCacheAt;
 
     public MomentsAdminController(WercClient werc) {
         this.werc = werc;
@@ -73,6 +81,11 @@ public class MomentsAdminController {
      */
     @GetMapping("/authors")
     public Map<String, Object> authors() {
+        Map<String, Object> cached = authorsCache;
+        if (cached != null
+                && System.currentTimeMillis() - authorsCacheAt < AUTHORS_CACHE_MILLIS) {
+            return cached;
+        }
         WercClient.MomentAuthors result = call(() -> werc.momentAuthors(AUTHOR_MAX_PAGES));
         List<Map<String, Object>> authors = result.authors().stream().map(author -> {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -86,16 +99,29 @@ public class MomentsAdminController {
         body.put("authors", authors);
         body.put("scanned", result.scanned());
         body.put("complete", result.complete());
+        authorsCache = body;
+        authorsCacheAt = System.currentTimeMillis();
         return body;
     }
 
 
     /**
+     * Range 切分时全量缓冲的上限。采集端单媒体上限 16MiB
+     * （MAX_VIDEO_BYTES），这里留一倍余量，超限直接 502 而不是 OOM。
+     */
+    private static final long MAX_RANGE_BUFFER_BYTES = 32L * 1024 * 1024;
+
+    /**
      * 朋友圈媒体代理：按动态 anchor（id/rowId/username）+ slot + variant
-     * 让采集端载入后流式转发字节。variant=thumbnail|original|live_video；
+     * 让采集端载入后转发字节。variant=thumbnail|original|live_video；
      * download=1 时以附件形式下载，否则 inline 供 img/video 直接播放。
      * 需要采集端令牌具备 moments:read + media:read。参数只作标识校验，
      * 不拼任何本地路径。
+     *
+     * 视频播放必须支持 Range：浏览器按 Range 探 moov/拖动进度，
+     * 采集端 content 接口只给全量，所以带 Range 时后台把全量缓冲
+     * （上限 {@link #MAX_RANGE_BUFFER_BYTES}）后切分回 206。
+     * 无 Range 时保持流式转发，并声明 Accept-Ranges: bytes。
      */
     @GetMapping("/media")
     public ResponseEntity<StreamingResponseBody> media(
@@ -104,7 +130,9 @@ public class MomentsAdminController {
             @RequestParam String username,
             @RequestParam int slot,
             @RequestParam(defaultValue = "original") String variant,
-            @RequestParam(defaultValue = "0") int download) {
+            @RequestParam(defaultValue = "0") int download,
+            @org.springframework.web.bind.annotation.RequestHeader(
+                    value = HttpHeaders.RANGE, required = false) String range) {
         Inputs.check(id != null && id.length() <= 64 && id.chars().allMatch(Character::isDigit),
                 "动态 ID 应为数字");
         Inputs.check(rowId != null && rowId.length() <= 64
@@ -115,7 +143,11 @@ public class MomentsAdminController {
         Inputs.check(java.util.Set.of("original", "thumbnail", "live_video").contains(variant),
                 "媒体类型无效");
         WercClient.MomentMedia media = call(
-                () -> werc.momentMedia(id, rowId, username, slot, variant));
+                () -> momentMediaWithBusyRetry(id, rowId, username, slot, variant));
+        long[] slice = parseRange(range, media.size());
+        if (slice != null) {
+            return rangedMedia(media, slice, download);
+        }
         StreamingResponseBody body = out -> {
             try {
                 werc.downloadMomentMedia(media.id(), dl -> {
@@ -144,6 +176,7 @@ public class MomentsAdminController {
         }
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .contentType(type)
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition
@@ -154,6 +187,153 @@ public class MomentsAdminController {
             builder.contentLength(media.size());
         }
         return builder.body(body);
+    }
+
+    /**
+     * 采集端载入媒体是串行的（独占源门 + browse lease 上限 2），
+     * 列表一页多张缩略图并发请求时旧版采集端直接回 BUSY。
+     * 新版采集端会排队等待；这里再对 BUSY 做有限退避重试，
+     * 兼容旧版采集端和排队超时。非 BUSY 错误不重试。
+     */
+    private WercClient.MomentMedia momentMediaWithBusyRetry(
+            String id, String rowId, String username, int slot, String variant) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return werc.momentMedia(id, rowId, username, slot, variant);
+            } catch (WercApiException e) {
+                if (!"BUSY".equals(e.getCode()) || attempt >= 7) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(Math.min(2000L, 750L * (attempt + 1)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /**
+     * 解析单段 Range（bytes=start-end / start- / -suffix）。
+     * 返回 [start, endInclusive]；无 Range、多段或语法不合法时返回
+     * null（按 RFC 忽略 Range 回全量 200）。start 越界回 416。
+     * size 未知（<=0）时先按未封顶解析，下载后在 rangedMedia 再收口。
+     */
+    private long[] parseRange(String range, long size) {
+        if (range == null || range.isBlank()) {
+            return null;
+        }
+        String value = range.trim();
+        if (!value.startsWith("bytes=") || value.contains(",")) {
+            return null;
+        }
+        String spec = value.substring("bytes=".length()).trim();
+        int dash = spec.indexOf('-');
+        if (dash < 0) {
+            return null;
+        }
+        try {
+            String startText = spec.substring(0, dash).trim();
+            String endText = spec.substring(dash + 1).trim();
+            if (startText.isEmpty() && endText.isEmpty()) {
+                return null;
+            }
+            long start;
+            long end;
+            if (startText.isEmpty()) {
+                long suffix = Long.parseLong(endText);
+                if (suffix <= 0) {
+                    return null;
+                }
+                if (size <= 0) {
+                    return new long[]{-suffix, -1};
+                }
+                start = Math.max(0, size - suffix);
+                end = size - 1;
+            } else {
+                start = Long.parseLong(startText);
+                end = endText.isEmpty() ? Long.MAX_VALUE : Long.parseLong(endText);
+                if (start < 0 || end < start) {
+                    return null;
+                }
+                if (size > 0) {
+                    if (start >= size) {
+                        throw new ApiException(416, "RANGE_NOT_SATISFIABLE",
+                                "请求的媒体范围超出文件大小");
+                    }
+                    end = Math.min(end, size - 1);
+                }
+            }
+            return new long[]{start, end};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 带 Range：全量缓冲（有上限）后切分回 206。 */
+    private ResponseEntity<StreamingResponseBody> rangedMedia(
+            WercClient.MomentMedia media, long[] slice, int download) {
+        if (media.size() > MAX_RANGE_BUFFER_BYTES) {
+            throw new ApiException(502, "MEDIA_TOO_LARGE",
+                    "媒体过大，无法分段播放，请下载后查看");
+        }
+        byte[] all = call(() -> werc.downloadMomentMedia(media.id(), dl -> {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            dl.body().toStream().forEach(chunk -> {
+                try {
+                    byte[] bytes = new byte[chunk.readableByteCount()];
+                    chunk.read(bytes);
+                    if (buffer.size() + bytes.length > MAX_RANGE_BUFFER_BYTES) {
+                        throw new IllegalStateException("朋友圈媒体超过分段缓冲上限");
+                    }
+                    buffer.write(bytes);
+                } catch (java.io.IOException io) {
+                    throw new IllegalStateException("读取朋友圈媒体失败", io);
+                } finally {
+                    DataBufferUtils.release(chunk);
+                }
+            });
+            return buffer.toByteArray();
+        }).block());
+        if (all == null || all.length == 0) {
+            throw new ApiException(502, "COLLECTOR_EMPTY", "采集端没有返回朋友圈媒体");
+        }
+        long size = all.length;
+        long start = slice[0];
+        long end = slice[1];
+        if (start < 0) { // suffix 形式且 manifest 未给 size
+            start = Math.max(0, size + start);
+            end = size - 1;
+        }
+        if (start >= size) {
+            throw new ApiException(416, "RANGE_NOT_SATISFIABLE",
+                    "请求的媒体范围超出文件大小");
+        }
+        end = Math.min(end, size - 1);
+        final int from = (int) start;
+        final int length = (int) (end - start + 1);
+        MediaType type;
+        try {
+            type = MediaType.parseMediaType(media.mime());
+        } catch (IllegalArgumentException e) {
+            type = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        StreamingResponseBody body = out -> out.write(all, from, length);
+        return ResponseEntity.status(206)
+                .contentType(type)
+                .contentLength(length)
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .header(HttpHeaders.CONTENT_RANGE,
+                        "bytes " + start + "-" + end + "/" + size)
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition
+                        .builder(download == 1 ? "attachment" : "inline")
+                        .filename(media.fileName(),
+                                java.nio.charset.StandardCharsets.UTF_8)
+                        .build().toString())
+                .body(body);
     }
 
     private <T> T call(java.util.function.Supplier<T> action) {

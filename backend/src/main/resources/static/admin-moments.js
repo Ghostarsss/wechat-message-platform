@@ -9,19 +9,29 @@ Admin.addTab({
   id: 'moments', title: '朋友圈',
   async render() {
     const {h, api, notice, field, select, checkbox, panel, tag, button} = Admin;
+    /* 分页：采集端一页固定 30 条（cursor 向前翻），前端缓冲已拉取的
+       行但只渲染当前页 10 条，媒体元素也只存在于当前页，避免无限
+       追加把 DOM 和媒体请求拖垮。翻到缓冲末尾才拉下一采集端页。 */
+    const PAGE_SIZE = 10;
     let cursor = null;
     let loading = false;
+    let rowsAll = [];
+    let pageIndex = 0;
+    let scannedTotal = 0;
 
     const author = select([{value: '', label: '全部作者'}]);
-    const authorHint = h('small', {}, '正在加载作者候选…');
+    const authorHint = h('small', {}, '点开作者框时再加载候选（不拖慢列表首屏）。');
     const keyword = h('input', {maxLength: 512, autocomplete: 'off', placeholder: '正文关键词，可留空'});
     const enterprise = checkbox('仅企业微信联系人', false);
 
     const status = h('p', {class: 'hint'}, '');
     const list = h('div', {});
     const detailBox = h('div', {});
-    const moreBtn = button('加载更多', () => load(false));
-    moreBtn.hidden = true;
+    const prevBtn = button('上一页', () => turnPage(-1));
+    const nextBtn = button('下一页', () => turnPage(1));
+    const pageLabel = h('span', {class: 'meta'}, '');
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
 
     const fmtTs = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN', {hour12: false}) : '—';
     const authorLabel = username => username
@@ -46,7 +56,10 @@ Admin.addTab({
         const fail = () => cell.replaceChildren(h('span', {class: 'tag'},
           '媒体 ' + (m.slot + 1) + ' 加载失败（采集端未载入或令牌缺 media:read）'));
         if (isVideo) {
-          const video = h('video', {controls: true, preload: 'metadata',
+          /* 列表页不预载视频本体（只载封面 poster），点播放才按
+             Range 拉流；详情页预载元数据。 */
+          const video = h('video', {controls: true, playsInline: true,
+            preload: detail ? 'metadata' : 'none',
             poster: mediaUrl(moment.anchor, m, 'thumbnail'),
             style: 'max-width:' + (detail ? '480px' : '240px') + ';max-height:320px;display:block'});
           video.src = mediaUrl(moment.anchor, m, 'original');
@@ -56,7 +69,17 @@ Admin.addTab({
           const img = h('img', {alt: m.title || ('媒体 ' + (m.slot + 1)), loading: 'lazy',
             style: 'max-width:' + (detail ? '320px' : '160px') + ';max-height:240px;display:block;cursor:pointer'});
           img.src = mediaUrl(moment.anchor, m, detail ? 'original' : 'thumbnail');
-          img.onerror = fail;
+          /* 缩略图载入失败时回退原图一次（详情原图能看而列表
+             缩略图失败时不至于整格空白），原图再失败才占位。 */
+          let fellBack = detail;
+          img.onerror = () => {
+            if (!fellBack) {
+              fellBack = true;
+              img.src = mediaUrl(moment.anchor, m, 'original');
+            } else {
+              fail();
+            }
+          };
           img.onclick = () => window.open(mediaUrl(moment.anchor, m, 'original'), '_blank');
           cell.append(img);
         }
@@ -152,44 +175,98 @@ Admin.addTab({
           button('查看详情', e => showDetail(moment.anchor.id, e.target))));
     }
 
+    function renderPage() {
+      const pageRows = rowsAll.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE);
+      if (!pageRows.length) {
+        list.replaceChildren(h('p', {class: 'empty'},
+          '本地朋友圈缓存里没有符合条件的动态。在微信里刷一下朋友圈更新本地缓存后再查。'));
+      } else {
+        list.replaceChildren(...pageRows.map(card));
+      }
+      const loadedPages = Math.max(1, Math.ceil(rowsAll.length / PAGE_SIZE));
+      pageLabel.textContent = '第 ' + (pageIndex + 1) + ' 页'
+        + (cursor ? '（后面还有）' : ' / 共 ' + loadedPages + ' 页');
+      prevBtn.disabled = loading || pageIndex === 0;
+      nextBtn.disabled = loading
+        || ((pageIndex + 1) * PAGE_SIZE >= rowsAll.length && !cursor);
+      status.textContent = '本页 ' + pageRows.length + ' 条，已拉取 ' + rowsAll.length + ' 条'
+        + (scannedTotal ? '（扫描缓存 ' + scannedTotal + ' 条）' : '')
+        + (cursor ? '，下一页继续拉取。' : '，没有更多了。');
+    }
+
+    /* 拉一采集端页（30 条）进缓冲；first 时按当前筛选重新开始。 */
+    async function fetchPage(first) {
+      const body = first
+        ? {query: {
+            text: keyword.value.trim() || null,
+            author: author.value || null,
+            authorEnterpriseOnly: enterprise.input.checked}}
+        : {cursor};
+      const page = await api('/api/admin/moments/live', 'POST', body);
+      rowsAll.push(...(page?.rows || []));
+      scannedTotal += page?.scanned || 0;
+      cursor = page?.next || null;
+    }
+
     async function load(first) {
       if (loading) return;
       loading = true;
       if (first) {
         cursor = null;
+        rowsAll = [];
+        pageIndex = 0;
+        scannedTotal = 0;
         list.replaceChildren(h('p', {class: 'empty'}, '正在读取朋友圈…'));
         detailBox.replaceChildren();
       }
       status.textContent = '正在读取…';
-      moreBtn.disabled = true;
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
       try {
-        const body = first
-          ? {query: {
-              text: keyword.value.trim() || null,
-              author: author.value || null,
-              authorEnterpriseOnly: enterprise.input.checked}}
-          : {cursor};
-        const page = await api('/api/admin/moments/live', 'POST', body);
-        const rows = page?.rows || [];
-        if (first) list.replaceChildren();
-        if (!rows.length && first) {
-          list.replaceChildren(h('p', {class: 'empty'},
-            '本地朋友圈缓存里没有符合条件的动态。在微信里刷一下朋友圈更新本地缓存后再查。'));
-        } else {
-          list.append(...rows.map(card));
-        }
-        cursor = page?.next || null;
-        moreBtn.hidden = !cursor;
-        status.textContent = '已显示 ' + list.querySelectorAll('.item').length + ' 条'
-          + (page?.scanned != null ? '（本次扫描 ' + page.scanned + ' 条缓存）' : '')
-          + (cursor ? '，可继续加载更多。' : '，没有更多了。');
+        await fetchPage(first);
+        renderPage();
       } catch (error) {
         if (first) list.replaceChildren(h('p', {class: 'empty'}, '朋友圈读取失败。'));
         status.textContent = '';
         notice('读取朋友圈失败：' + error.message, true);
+        renderPageButtonsOnly();
       } finally {
         loading = false;
-        moreBtn.disabled = false;
+        if (rowsAll.length) renderPage();
+      }
+    }
+
+    function renderPageButtonsOnly() {
+      prevBtn.disabled = pageIndex === 0;
+      nextBtn.disabled = (pageIndex + 1) * PAGE_SIZE >= rowsAll.length && !cursor;
+    }
+
+    async function turnPage(delta) {
+      if (loading) return;
+      if (delta < 0) {
+        if (pageIndex > 0) { pageIndex--; renderPage(); }
+        return;
+      }
+      if ((pageIndex + 1) * PAGE_SIZE < rowsAll.length) {
+        pageIndex++;
+        renderPage();
+        return;
+      }
+      if (!cursor) return;
+      /* 缓冲用完才拉下一采集端页（30 条 = 3 个前端页）。 */
+      loading = true;
+      status.textContent = '正在读取下一页…';
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      try {
+        await fetchPage(false);
+        if ((pageIndex + 1) * PAGE_SIZE < rowsAll.length) pageIndex++;
+        renderPage();
+      } catch (error) {
+        notice('读取下一页失败：' + error.message, true);
+      } finally {
+        loading = false;
+        renderPage();
       }
     }
 
@@ -217,9 +294,11 @@ Admin.addTab({
       h('label', {class: 'field'}, '作者', author, authorHint),
       field('关键词', keyword),
       h('div', {class: 'field'}, enterprise.node),
-      h('div', {class: 'actions wide'}, searchBtn, moreBtn));
+      h('div', {class: 'actions wide'}, searchBtn, prevBtn, pageLabel, nextBtn));
 
-    queueMicrotask(() => { loadAuthors(); load(true); });
+    /* 作者候选按需加载：首次点开作者框才聚合，不与首屏列表抢采集端。 */
+    author.addEventListener('focus', () => loadAuthors(), {once: true});
+    queueMicrotask(() => load(true));
 
     return [panel('朋友圈', '读取采集端本地已缓存的朋友圈动态（需采集端令牌具备 moments:read，图片/视频查看下载还需 media:read）。手机/微信里没刷到过的动态本地没有，评论/点赞也只有本地缓存到的。',
       filters, status, list),
