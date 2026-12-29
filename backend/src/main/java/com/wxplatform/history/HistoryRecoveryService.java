@@ -117,9 +117,10 @@ public class HistoryRecoveryService {
         db.audit("history_recovery_started", Actor.name(),
                 Db.map("jobId", jobId, "groupId", groupId, "restart", restart, "cursor", from));
         running.set(true);
+        final String finalConversationId = conversationId;
         executor.submit(() -> {
             try {
-                run(jobId, accountId, conversationId, from);
+                run(jobId, accountId, finalConversationId, from);
             } finally {
                 running.set(false);
             }
