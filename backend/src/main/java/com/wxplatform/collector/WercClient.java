@@ -43,6 +43,12 @@ import java.util.function.Function;
  *       ?account_id= prepares an encrypted cache (needs media:write),
  *       then GET on the same path reads the bytes (needs media:read).
  *       Cache lives 24h in WeRC, so download promptly after ingest.</li>
+ *   <li>History recovery: GET /api/v1/messages/recovered/status and
+ *       GET /api/v1/messages/recovered?account_id=&amp;after=&amp;limit=
+ *       (limit 1-10 batches, not rows) page through the messages WeRC
+ *       backfilled from this machine's saved data. Needs messages:read
+ *       plus account authorization; no live view_id. Rows cover private
+ *       chats too, so callers must filter before storing.</li>
  * </ul>
  * Auth: Authorization: Bearer &lt;token&gt; on every request.
  */
@@ -60,7 +66,8 @@ public class WercClient {
                 .baseUrl(properties.normalizedBaseUrl())
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + properties.getToken())
                 .codecs(configurer -> configurer.defaultCodecs()
-                        .maxInMemorySize(4 * 1024 * 1024))
+                        // 补读一批可能含很多行，4 MB 不够；媒体走流式下载，不受此限。
+                        .maxInMemorySize(16 * 1024 * 1024))
                 .build());
     }
 
@@ -112,6 +119,45 @@ public class WercClient {
                 .onStatus(HttpStatusCode::isError, this::toError)
                 .bodyToMono(String.class)
                 .timeout(Duration.ofSeconds(30));
+    }
+
+    /**
+     * 自动补读进度：{source_count, pending_sources, pages, rows,
+     * observed_through, errors, historical_complete}。historical_complete
+     * 恒为 false，只覆盖本机已保存的记录。需要 messages:read + 账号授权。
+     */
+    public Mono<JsonNode> recoveredStatus() {
+        return webClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/v1/messages/recovered/status")
+                        .queryParam("account_id", properties.getAccountId())
+                        .build())
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(JsonNode.class)
+                .timeout(Duration.ofSeconds(60));
+    }
+
+    /**
+     * 一页补读批次：{data:[{position, source_id, observed_at, from, until,
+     * rows[]}], next, has_more, status}。after 是批 position 游标，
+     * limit 是批数（1-10），不是行数；after 超过已保存批数时采集端
+     * 返回 CURSOR_STALE。行含私聊，入库前必须按已注册群过滤。
+     */
+    public Mono<JsonNode> recoveredPage(long after, int limit) {
+        return webClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/v1/messages/recovered")
+                        .queryParam("account_id", properties.getAccountId())
+                        .queryParam("after", Math.max(after, 0))
+                        .queryParam("limit", Math.min(Math.max(limit, 1), 10))
+                        .build())
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::toError)
+                .bodyToMono(JsonNode.class)
+                .timeout(Duration.ofMinutes(2));
     }
 
     /** Step 1 of media retrieval: ask WeRC to download + cache the body. */

@@ -151,6 +151,111 @@ public class MessagePersistenceService {
         return new SaveResult(Outcome.DUPLICATE, null, existing.getId(), null);
     }
 
+    /** 补读入库的来源实例名。批 position 不是消息 position，行内 position 保持 NULL。 */
+    public static final String RECOVERED_INSTANCE = "recovered";
+
+    /**
+     * 保存一条自动补读的历史消息：只存档和检索（HISTORY + NOT_LIVE），
+     * 不触发回复、提醒或订阅，附件只有元数据、不进下载队列。
+     *
+     * <p>去重顺序：补读稳定 id → 原生编号（与实时/导入的同一条合并，并把
+     * recovered_id 补到已有行上）。已软删除的匹配行只算重复，绝不复活；
+     * id 相同但 content_digest 不同（本机改过）也不覆盖已保存的原文。
+     * 调用方负责先按已注册群过滤（私聊和未注册群不进这里）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SaveResult saveRecovered(String accountId, RecoveredMessage row) {
+        Map<String, Object> byRecovered = db.one(
+                "SELECT id, recovered_digest, deleted_at FROM wx_message "
+                        + "WHERE account_id = ? AND recovered_id = ? FOR UPDATE",
+                accountId, row.recoveredId());
+        if (byRecovered != null) {
+            boolean changed = !row.contentDigest().equals(byRecovered.get("recoveredDigest"));
+            return new SaveResult(Outcome.DUPLICATE, changed ? "DIGEST_CHANGED" : null,
+                    Db.number(byRecovered, "id"), null);
+        }
+        if (row.nativeKey() != null) {
+            Map<String, Object> existing = db.one(
+                    "SELECT id, deleted_at FROM wx_message WHERE account_id = ? "
+                            + "AND conversation_id = ? AND native_key = ? AND message_type = ? "
+                            + "ORDER BY id LIMIT 1 FOR UPDATE",
+                    accountId, row.conversationId(), row.nativeKey(), row.messageType());
+            if (existing != null) {
+                long messageId = Db.number(existing, "id");
+                if (existing.get("deletedAt") == null) {
+                    // 把补读身份补到已有行，下次重复返回直接按 id 合并；
+                    // 发言人缺失时一并补齐（来自本机消息库，可信）。
+                    try {
+                        // MySQL 按从左到右求值赋值：先判旧 sender_id，再补 sender_id。
+                        db.update("UPDATE wx_message SET recovered_id = ?, recovered_digest = ?, "
+                                        + "sender_source = CASE WHEN sender_id IS NULL THEN ? "
+                                        + "ELSE sender_source END, "
+                                        + "sender_id = COALESCE(sender_id, ?) "
+                                        + "WHERE id = ? AND recovered_id IS NULL AND deleted_at IS NULL",
+                                row.recoveredId(), row.contentDigest(), row.senderSource(),
+                                row.senderId(), messageId);
+                    } catch (DuplicateKeyException race) {
+                        // 另一行已登记同一 recovered_id，仍是重复，不新建。
+                    }
+                }
+                return new SaveResult(Outcome.DUPLICATE, null, messageId, null);
+            }
+        }
+        WxMessage entity = new WxMessage();
+        entity.setAccountId(accountId);
+        entity.setSourceInstance(RECOVERED_INSTANCE);
+        entity.setPosition(null);
+        entity.setNativeMessageId(row.nativeMessageId());
+        entity.setNativeKey(row.nativeKey());
+        entity.setConversationId(row.conversationId());
+        entity.setSenderId(row.senderId());
+        entity.setSenderSource(row.senderSource());
+        entity.setMessageType(row.messageType());
+        entity.setAppSubtype(row.appSubtype());
+        entity.setContentText(row.contentText());
+        entity.setRawJson(row.rawJson());
+        entity.setMessageTime(MessageTime.toLocal(row.occurred().utc()));
+        entity.setOccurredAtUtc(row.occurred().utc());
+        entity.setTimeQuality(row.occurred().quality());
+        entity.setEventKind(EventKind.HISTORY.name());
+        entity.setReplyReason(AiReplyQueue.Reason.NOT_LIVE.name());
+        entity.setProcessingStatus(row.original() ? "STORED" : "CHANGED_LOCALLY");
+        entity.setRecoveredId(row.recoveredId());
+        entity.setRecoveredDigest(row.contentDigest());
+        entity.setCreatedAt(LocalDateTime.now());
+        try {
+            messageMapper.insert(entity);
+        } catch (DuplicateKeyException race) {
+            // 并发重复返回同一行：唯一键挡住，按重复处理。
+            return new SaveResult(Outcome.DUPLICATE, null, null, null);
+        }
+        Long attachmentId = null;
+        if (row.attachment() != null) {
+            WxAttachment attachment = new WxAttachment();
+            attachment.setMessageId(entity.getId());
+            attachment.setAccountId(accountId);
+            attachment.setPosition(null);
+            attachment.setMediaKind(row.attachment().mediaKind());
+            attachment.setOriginalName(row.attachment().originalName());
+            attachment.setExtension(row.attachment().extension());
+            attachment.setSizeBytes(row.attachment().sizeBytes());
+            // 只有元数据、没有本体可下载，不能进 PENDING 下载队列。
+            attachment.setStatus("UNSUPPORTED");
+            attachment.setRetryCount(0);
+            attachment.setLastError("历史补读只有文件元数据，没有原文件");
+            attachment.setCreatedAt(LocalDateTime.now());
+            attachment.setUpdatedAt(LocalDateTime.now());
+            attachmentMapper.insert(attachment);
+            attachmentId = attachment.getId();
+        }
+        if (entity.getContentText() != null) {
+            search.message(entity.getId());
+        }
+        log.debug("stored recovered message account={} type={} conversation={}",
+                accountId, row.messageType(), row.conversationId());
+        return new SaveResult(Outcome.STORED, null, entity.getId(), attachmentId);
+    }
+
     private SaveResult insert(ParsedMessage parsed, String instance, EventKind kind) {
         WxMessage entity = new WxMessage();
         entity.setAccountId(parsed.accountId());

@@ -68,11 +68,71 @@
       preview(batch), h('div', {class: 'actions'}, actions));
   }
 
+  const recoveryStates = {RUNNING: ['加载中', 'warn'], DONE: ['已完成', 'ok'], FAILED: ['失败', 'bad']};
+
+  function recoveryPanel(groups, recovery) {
+    const hint = '从采集端自动补读本机微信已保存的聊天记录，只入库已注册群；个人聊天和未注册群不保存。'
+      + '历史只覆盖本机已保存的记录，可能不完整（采集端 historical_complete 恒为 false）。'
+      + '加载的消息只存档检索，不触发自动回复、提醒或订阅；附件只有名称、大小等元数据，没有原文件。';
+    if (!recovery || recovery.error) {
+      return panel('自动加载历史数据', hint,
+        h('p', {class: 'empty'}, '状态读取失败：' + ((recovery && recovery.error) || '未知错误')));
+    }
+    const job = recovery.job;
+    const scope = select([{value: '', label: '全部已注册群（从断点续拉）'}]
+      .concat(groups.map(g => ({value: g.id, label: '只加载：' + g.displayName + '（从头扫描该群）'}))));
+    const restart = checkbox('全部群时从头重新扫描（新注册的群补旧数据用，已入库的自动去重）', false);
+    const load = button(recovery.running ? '正在加载…' : '加载历史数据', e => {
+      const groupId = scope.value ? Number(scope.value) : null;
+      run(() => api('/api/admin/history-recovery/start', 'POST',
+        {groupId, restart: !groupId && restart.input.checked}),
+        '已开始加载，进度会自动刷新', e.target);
+    }, 'primary');
+    load.disabled = recovery.running || !recovery.configured || !groups.length;
+    const lines = [];
+    if (!recovery.configured) lines.push(h('div', {class: 'meta'}, '采集端未配置（werc.base-url / account-id / token），暂时不能加载。'));
+    if (!groups.length) lines.push(h('p', {class: 'empty'}, '请先登记群，再加载历史数据。'));
+    lines.push(h('div', {class: 'meta'}, '断点游标：已处理到补读批 ' + recovery.cursor
+      + '。再次点击只拉新增批次；指定群加载不推进这个游标。'));
+    if (job) {
+      const [label, kind] = recoveryStates[job.status] || [job.status, ''];
+      const total = job.collectorPages;
+      const progress = total ? '已处理批 ' + job.cursorAfter + ' / 采集端已保存 ' + total + ' 批' : '已处理批 ' + job.cursorAfter;
+      lines.push(h('div', {class: 'item-head'},
+        h('div', {}, h('h3', {}, (job.conversationId ? '指定群加载' : '全部已注册群加载')
+          + (job.restart ? '（从头扫描）' : '')),
+          h('div', {class: 'meta'}, job.createdBy + ' 于 ' + time(job.createdAt) + ' 触发 · ' + progress)),
+        tag(label, kind)));
+      lines.push(table(['项目', '条数', '说明'], [
+        ['拉取', job.fetched, '本次从采集端读到的行（含私聊和未注册群）'],
+        ['新增入库', job.inserted, '已注册群的新消息'],
+        ['重复', job.duplicates, '已有消息，不重复保存；已清空的不会恢复'],
+        ['失败', job.failed, '格式错误或入库失败的行'],
+        ['跳过未注册群', job.skippedUnregistered, '先登记群，再指定该群加载或从头扫描'],
+        ['跳过个人聊天', job.skippedPersonal, '默认不采集'],
+        ['跳过其他', job.skippedOther, '指定群之外、已清理区间或超过保留天数']
+      ].map(r => [r[0], String(r[1]), r[2]])));
+      if (job.collectorRows !== null && job.collectorRows !== undefined) {
+        lines.push(h('div', {class: 'meta'}, '采集端已保存补读 ' + job.collectorRows + ' 行'
+          + (job.pendingSources ? '，仍有 ' + job.pendingSources + ' 个来源在补读，稍后再点一次加载增量' : '')
+          + (job.observedThrough ? '，补读水位 ' + time(new Date(job.observedThrough * 1000).toISOString()) : '')
+          + '。历史可能不完整。'));
+      }
+      if (job.errorMessage) lines.push(h('div', {class: 'meta'}, '原因：' + job.errorMessage));
+    }
+    return panel('自动加载历史数据', hint,
+      h('div', {class: 'form'}, field('加载范围', scope), restart.node,
+        h('div', {class: 'actions wide'}, load)),
+      lines);
+  }
+
   Admin.addTab({
     id: 'history', title: '历史导入',
     async render() {
-      const [groups, batches] = await Promise.all([api('/api/admin/groups'), api('/api/admin/imports')]);
-      if (batches.some(b => busy.includes(b.status))) {
+      const [groups, batches, recovery] = await Promise.all([api('/api/admin/groups'),
+        api('/api/admin/imports'),
+        api('/api/admin/history-recovery/status').catch(e => ({error: e.message}))]);
+      if (batches.some(b => busy.includes(b.status)) || (recovery && recovery.running)) {
         setTimeout(() => { if (location.hash === '#history' && !document.querySelector('#view form :focus')) refresh(); }, 3000);
       }
       const group = select(groups.map(g => ({value: g.id, label: g.displayName})));
@@ -89,7 +149,8 @@
           includePurged: purged.input.checked});
         await upload(batch, chosen);
       }, '上传完成，正在检查');
-      return [panel('导入群聊历史', '导入的消息只用于查看、检索和总结，不会触发自动回复。先检查，确认后才入库。',
+      return [recoveryPanel(groups, recovery),
+        panel('导入群聊历史', '导入的消息只用于查看、检索和总结，不会触发自动回复。先检查，确认后才入库。',
         groups.length ? create : h('p', {class: 'empty'}, '请先登记群。')),
         panel('导入批次', null, batches.length ? batches.map(item) : h('p', {class: 'empty'}, '还没有导入过。'))];
     }

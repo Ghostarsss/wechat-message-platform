@@ -36,6 +36,10 @@ public class WxMessage {
     /** 发言时间，UTC。 */
     private LocalDateTime occurredAtUtc;
     private String timeQuality;
+    /** 采集端补读行的稳定 id，重复返回时靠它合并；非补读来源为 NULL。 */
+    private String recoveredId;
+    /** 补读行 content_digest；id 相同而摘要不同表示本机内容被改过，不覆盖原文。 */
+    private String recoveredDigest;
     /** 软删除时间。非空时所有查询默认排除，行和附件文件保留，可由数据库恢复。 */
     @TableLogic(value = "null", delval = "now()")
     private LocalDateTime deletedAt;
@@ -59,6 +63,10 @@ public class WxMessage {
     public void setOccurredAtUtc(LocalDateTime occurredAtUtc) { this.occurredAtUtc = occurredAtUtc; }
     public String getTimeQuality() { return timeQuality; }
     public void setTimeQuality(String timeQuality) { this.timeQuality = timeQuality; }
+    public String getRecoveredId() { return recoveredId; }
+    public void setRecoveredId(String recoveredId) { this.recoveredId = recoveredId; }
+    public String getRecoveredDigest() { return recoveredDigest; }
+    public void setRecoveredDigest(String recoveredDigest) { this.recoveredDigest = recoveredDigest; }
     public LocalDateTime getDeletedAt() { return deletedAt; }
     public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
     public Long getId() { return id; }
