@@ -48,7 +48,9 @@ public class MomentsAdminController {
                     id,
                     Inputs.flag(q, "authorEnterpriseOnly", false));
         }
-        return call(() -> werc.momentsPageAuto(cursor, query));
+        final String finalCursor = cursor;
+        final WercClient.MomentQuery finalQuery = query;
+        return call(() -> werc.momentsPageAuto(finalCursor, finalQuery));
     }
 
     @PostMapping("/live/detail")
