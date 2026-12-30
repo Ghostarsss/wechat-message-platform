@@ -37,7 +37,8 @@ const Admin = (() => {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body)
     });
     const data = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(data?.message || '请求失败（HTTP ' + response.status + '）');
+    if (!response.ok) throw Object.assign(new Error(data?.message || '请求失败（HTTP ' + response.status + '）'),
+      {httpStatus: response.status});
     return data;
   }
 
@@ -115,7 +116,6 @@ const Admin = (() => {
       archive:[[1,'保留与清理'],[2,'附件文件'],[0,'清空全部消息']],
       members:[[0,'成员名册',2],[1,'项目身份',3]],
       users:[[0,'账号列表'],[2,'新增账号'],[1,'修改密码']],
-      outbox:[[0,'审核与发送记录'],[1,'新建消息']],
       mail:[[1,'收件箱'],[0,'邮箱管理',2]],
       meetings:[[1,'会议记录'],[0,'导入逐字稿']],
       knowledge:[[1,'公司与项目资料'],[2,'群文件'],[0,'上传资料'],[3,'检索状态']],

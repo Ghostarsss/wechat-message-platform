@@ -37,12 +37,17 @@ public class OutboxAdminController {
     }
 
     /** delivery: direct (this backend sends), collector (Windows client sends), off. */
+    @GetMapping("/delivery")
+    public Map<String, Object> delivery() {
+        String delivery = !werc.isEnabled() ? "collector" : worker.isAvailable() ? "direct" : "off";
+        return Db.map("delivery", delivery, "directAccountId", werc.isEnabled() ? werc.getAccountId() : null);
+    }
+
     @GetMapping
     public Map<String, Object> list() {
-        String delivery = !werc.isEnabled() ? "collector" : worker.isAvailable() ? "direct" : "off";
         List<Map<String, Object>> items = outbox.list();
         evidence.attach(items);
-        return Db.map("delivery", delivery, "items", items);
+        return Db.map("delivery", delivery().get("delivery"), "items", items);
     }
 
     @PostMapping

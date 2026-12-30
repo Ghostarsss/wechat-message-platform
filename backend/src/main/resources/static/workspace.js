@@ -2,7 +2,7 @@
 // Shared navigation for the inbox and admin pages. Route IDs remain bookmarkable.
 const Workspace = (() => {
   const sections = [
-    ['消息中心', {overview:'消息总览', timeline:'会话时间线', moments:'朋友圈', history:'历史导入', outbox:'审核发送'}],
+    ['消息中心', {overview:'消息总览', timeline:'会话时间线', compose:'发送消息', moments:'朋友圈', history:'历史导入', outbox:'审核发送'}],
     ['团队协作', {groups:'群与项目', members:'成员身份', tasks:'待办', meetings:'会议', mail:'邮件'}],
     ['知识与智能', {search:'查找与提问', knowledge:'资料', wiki:'项目结论', reports:'日报周报', ai:'AI 助手', subscriptions:'自动提醒'}],
     ['系统管理', {collector:'采集状态', archive:'归档清理', audit:'操作记录', users:'账号'}]
@@ -13,6 +13,7 @@ const Workspace = (() => {
     moments:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-9 9 0 18 9-9 0-18',
     history:'M4 15v4q0 2 2 2h12q2 0 2-2v-4M12 3v12m-5-5 5 5 5-5',
     outbox:'M3 10 21 3l-7 18-4-7-7-4ZM10 14 21 3',
+    compose:'M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 3l4 4-10 10-5 1 1-5Z',
     groups:'M3 7h7l2 2h9v9q0 2-2 2H5q-2 0-2-2V7ZM3 8V5h7l2 2h7',
     members:'M8 4a3.5 3.5 0 1 0 .1 0M2 20v-2a6 5 0 0 1 12 0v2M15 4a3.5 3.5 0 0 1 0 7m2 3q5 1 5 6',
     tasks:'M19 11v8H4V4h11M9 10l3 3 9-9',meetings:'M3 6h12v12H3ZM15 10l6-3v10l-6-3',

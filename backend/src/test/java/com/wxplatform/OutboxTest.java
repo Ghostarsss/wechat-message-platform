@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -62,6 +63,29 @@ class OutboxTest {
         long id = outbox.createDraft(groupId, null, "你好");
         outbox.review(id, true, null, 1);
         return id;
+    }
+
+    @Test
+    void composeAndConfirmTargetsOnlySelectedGroupWithSameName() throws Exception {
+        jdbc.update("INSERT INTO wx_group (account_id, conversation_id, display_name) "
+                + "VALUES (?, 'group2@chatroom', '测试群')", ACCOUNT);
+        long target = jdbc.queryForObject("SELECT id FROM wx_group WHERE conversation_id='group2@chatroom'", Long.class);
+        mockMvc.perform(get("/api/admin/outbox/delivery").header("X-Api-Token", "test-api-token"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.delivery").exists());
+        String created = mockMvc.perform(post("/api/admin/outbox").header("X-Api-Token", "test-api-token")
+                        .contentType("application/json").content("{\"groupId\":" + target + ",\"body\":\"群通知\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        Number id = JsonPath.read(created, "$.id");
+        assertNull(outbox.claim(ACCOUNT, "test", true));
+        mockMvc.perform(post("/api/admin/outbox/" + id + "/review").header("X-Api-Token", "test-api-token")
+                        .contentType("application/json").content("{\"decision\":\"approve\",\"revision\":1}"))
+                .andExpect(status().isOk());
+        assertNull(outbox.claim("different_account", "test", true));
+        var delivery = outbox.claim(ACCOUNT, "test", true);
+        assertEquals("/api/v1/messages/send-text", delivery.path());
+        assertEquals("group2@chatroom", JsonPath.<String>read(delivery.requestBody(), "$.username"));
+        assertEquals("群通知", JsonPath.<String>read(delivery.requestBody(), "$.text"));
+        assertNull(outbox.claim(ACCOUNT, "test", true));
     }
 
     @Test
