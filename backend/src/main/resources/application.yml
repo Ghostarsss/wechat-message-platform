@@ -71,7 +71,7 @@ werc:
   source-instance: ${WERC_SOURCE_INSTANCE:default}
   # Send approved outbox messages through WeRC (direct mode only). The token
   # needs messages:send, operations:create and messages:execute.
-  send-enabled: ${WERC_SEND_ENABLED:false}
+  send-enabled: ${WERC_SEND_ENABLED:true}
   reconnect:
     initial-delay-seconds: 2
     max-delay-seconds: 60
