@@ -34,8 +34,12 @@ Admin.addTab({
     nextBtn.disabled = true;
 
     const fmtTs = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN', {hour12: false}) : '—';
-    const authorLabel = username => username
-      ? username + (username.endsWith('@openim') ? '（企业微信）' : '') : '未知作者';
+    const validName = (name, id) => name?.trim() && name.trim() !== id && !/^wxid_\w+$/i.test(name.trim())
+      ? name.trim() : '';
+    const displayName = user => validName(user?.display_name, user?.username)
+      || validName(user?.nickname, user?.username) || '未知用户';
+    const authorLabel = anchor => displayName(anchor)
+      + (anchor?.username?.endsWith('@openim') ? '（企业微信）' : '');
 
     function mediaUrl(anchor, m, variant, download) {
       const q = new URLSearchParams({id: anchor.id, rowId: anchor.row_id,
@@ -99,12 +103,12 @@ Admin.addTab({
 
     function interactionLines(items, kind, all) {
       if (!items?.length) return h('p', {class: 'meta'}, kind === 'like' ? '暂无缓存点赞。' : '暂无缓存评论。');
-      const nick = {};
-      (all || items).forEach(v => { if (v.username && v.nickname) nick[v.username] = v.nickname; });
+      const nick = new Map((all || items).map(v => [v.username, displayName(v)]));
       const sorted = [...items].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
       return h('div', {}, sorted.map(v => h('p', {class: 'body-text'},
-        (v.nickname || v.username || '未知用户')
-        + (v.reply_username ? ' 回复 ' + (nick[v.reply_username] || v.reply_username) : '')
+        displayName(v)
+        + (v.reply_username ? ' 回复 ' + (validName(v.reply_display_name, v.reply_username)
+          || nick.get(v.reply_username) || '未知用户') : '')
         + (v.text ? '：' + v.text : (kind === 'like' ? ' 点了赞' : ''))
         + (v.image_count ? ' [' + v.image_count + '张图片]' : '')
         + (v.emoji_count ? ' [' + v.emoji_count + '个表情]' : '')
@@ -122,7 +126,7 @@ Admin.addTab({
         ? Object.entries(d.location).map(([k, v]) => k + '：' + v).join(' · ') : null;
       detailBox.replaceChildren(h('div', {class: 'item'},
         h('div', {class: 'item-head'},
-          h('strong', {}, authorLabel(moment?.anchor?.username)),
+          h('strong', {}, authorLabel(moment?.anchor)),
           h('span', {class: 'meta'}, fmtTs(c?.timestamp) + ' · ID ' + (moment?.anchor?.id || '—'))),
         c ? null : h('p', {class: 'meta'}, '这条动态内容未解析（' + (moment?.content_status || '未知状态') + '）。'),
         d.title ? h('p', {class: 'body-text'}, d.title) : null,
@@ -159,7 +163,7 @@ Admin.addTab({
       const text = c?.text || d.title || d.description || '';
       return h('div', {class: 'item'},
         h('div', {class: 'item-head'},
-          h('strong', {}, authorLabel(moment?.anchor?.username)),
+          h('strong', {}, authorLabel(moment?.anchor)),
           h('span', {class: 'meta'}, fmtTs(c?.timestamp))),
         text ? h('p', {class: 'body-text'}, text)
           : h('p', {class: 'meta'}, c ? '（无文字内容）' : '内容未解析（' + (moment?.content_status || '未知状态') + '）'),
@@ -170,7 +174,7 @@ Admin.addTab({
           + ' · 评论 ' + (c?.cached_comment_count ?? d.comments?.length ?? 0)
           + (moment?.anchor?.username?.endsWith('@openim') ? ' · ' : ''),
           moment?.anchor?.username?.endsWith('@openim') ? tag('企业微信', 'ok') : null),
-        d.likes?.length ? h('p', {class: 'meta'}, '♥ ' + d.likes.map(v => v.nickname || v.username).join('、')) : null,
+        d.likes?.length ? h('p', {class: 'meta'}, '♥ ' + d.likes.map(displayName).join('、')) : null,
         d.comments?.length ? h('div', {},
           interactionLines(d.comments.slice(0, 3), 'comment', d.comments),
           d.comments.length > 3 ? h('p', {class: 'meta'},
@@ -277,7 +281,7 @@ Admin.addTab({
     const searchBtn = button('查询朋友圈', () => load(true), 'primary');
     const authorOption = a => ({
       value: a.username,
-      label: (a.nickname ? a.nickname + '（' + a.username + '）' : a.username)
+      label: displayName(a)
         + (a.enterprise ? ' · 企业微信' : '') + ' · ' + a.count + ' 条'});
     async function loadAuthors() {
       try {
@@ -306,6 +310,6 @@ Admin.addTab({
 
     return panel('朋友圈', '仅显示本机缓存的动态、评论和点赞。', filters,
       h('details', {}, h('summary', {}, '查看权限说明'), h('p', {class:'hint'},
-        '读取动态需要 moments:read，查看或下载图片和视频还需要 media:read。')), status, list, drawer);
+        '读取动态需要 moments:read，显示好友备注和昵称需要 friends:read，查看或下载图片和视频需要 media:read。')), status, list, drawer);
   }
 });

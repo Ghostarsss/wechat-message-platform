@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,7 +40,7 @@ public class MomentsAdminController {
     private static final long AUTHORS_CACHE_MILLIS = 5 * 60 * 1000L;
 
     private final WercClient werc;
-    private volatile Map<String, Object> authorsCache;
+    private volatile WercClient.MomentAuthors authorsCache;
     private volatile long authorsCacheAt;
 
     public MomentsAdminController(WercClient werc) {
@@ -65,14 +66,44 @@ public class MomentsAdminController {
         }
         final String finalCursor = cursor;
         final WercClient.MomentQuery finalQuery = query;
-        return call(() -> werc.momentsPageAuto(finalCursor, finalQuery));
+        JsonNode page = call(() -> werc.momentsPageAuto(finalCursor, finalQuery));
+        addNames(page.path("rows"));
+        return page;
     }
 
     @PostMapping("/live/detail")
     public JsonNode detail(@RequestBody JsonNode body) {
         String snsId = Inputs.text(body, "snsId", "动态 ID", 64);
         Inputs.check(snsId.chars().allMatch(Character::isDigit), "动态 ID 应为数字");
-        return call(() -> werc.momentDetailAuto(snsId));
+        JsonNode moment = call(() -> werc.momentDetailAuto(snsId));
+        addNames(List.of(moment));
+        return moment;
+    }
+
+    private void addNames(Iterable<JsonNode> rows) {
+        if (!rows.iterator().hasNext()) return;
+        Map<String, String> friends = werc.friendNames();
+        Map<String, String> nicknames = new LinkedHashMap<>();
+        for (JsonNode row : rows) WercClient.collectNicknames(row, nicknames);
+        for (JsonNode row : rows) {
+            addName(row.path("anchor"), "", friends, nicknames);
+            JsonNode details = row.path("content").path("details");
+            for (String kind : List.of("likes", "comments")) {
+                for (JsonNode interaction : details.path(kind)) {
+                    addName(interaction, "", friends, nicknames);
+                    addName(interaction, "reply_", friends, nicknames);
+                }
+            }
+        }
+    }
+
+    private static void addName(JsonNode node, String prefix, Map<String, String> friends,
+                                Map<String, String> nicknames) {
+        String user = node.path(prefix + "username").asString("");
+        String name = friends.getOrDefault(user, nicknames.get(user));
+        if (name != null && node instanceof ObjectNode object) {
+            object.put(prefix + "display_name", name);
+        }
     }
 
     /**
@@ -81,15 +112,12 @@ public class MomentsAdminController {
      */
     @GetMapping("/authors")
     public Map<String, Object> authors() {
-        Map<String, Object> cached = authorsCache;
-        if (cached != null
-                && System.currentTimeMillis() - authorsCacheAt < AUTHORS_CACHE_MILLIS) {
-            return cached;
-        }
-        WercClient.MomentAuthors result = call(() -> werc.momentAuthors(AUTHOR_MAX_PAGES));
+        WercClient.MomentAuthors result = cachedAuthors();
+        Map<String, String> friends = werc.friendNames();
         List<Map<String, Object>> authors = result.authors().stream().map(author -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("username", author.username());
+            row.put("display_name", friends.getOrDefault(author.username(), author.nickname()));
             row.put("nickname", author.nickname());
             row.put("enterprise", author.enterprise());
             row.put("count", author.count());
@@ -99,9 +127,18 @@ public class MomentsAdminController {
         body.put("authors", authors);
         body.put("scanned", result.scanned());
         body.put("complete", result.complete());
-        authorsCache = body;
-        authorsCacheAt = System.currentTimeMillis();
         return body;
+    }
+
+    private WercClient.MomentAuthors cachedAuthors() {
+        WercClient.MomentAuthors cached = authorsCache;
+        if (cached != null && System.currentTimeMillis() - authorsCacheAt < AUTHORS_CACHE_MILLIS) {
+            return cached;
+        }
+        WercClient.MomentAuthors result = call(() -> werc.momentAuthors(AUTHOR_MAX_PAGES));
+        authorsCache = result;
+        authorsCacheAt = System.currentTimeMillis();
+        return result;
     }
 
 

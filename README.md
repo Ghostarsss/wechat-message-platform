@@ -155,7 +155,7 @@ wechat-message-platform/
 | `APP_INDEX_DIR` | 检索目录，只能由一个后端进程使用。删除后从数据库重建，不需要备份 | ./data/index |
 | `APP_SECRET_KEY` / `APP_SECRET_FILE` | 加密 AI Key 的密钥（32 字节 Base64）或密钥文件 | 空 / `./data/secret/ai-config.key` |
 | `WERC_SEND_ENABLED` | 直连模式下发送已批准的消息，令牌需要 `messages:send`、`operations:create`、`messages:execute` | `false` |
-| `WERC_TOKEN` 所需权限 | 补全发送人和 @ 对象需要 `events:read`；自动语音转写额外需要 `operations:create` 与 `media:read` | — |
+| `WERC_TOKEN` 所需权限 | 补全发送人和 @ 对象需要 `events:read`；自动语音转写额外需要 `operations:create` 与 `media:read`；朋友圈显示微信好友备注和昵称需要 `friends:read`（缓存 5 分钟，无法读取时显示互动昵称或“未知用户”） | — |
 | `APP_API_TOKEN` | 查询 API 鉴权（X-Api-Token），对外服务必填 | 空 |
 | `APP_INGEST_KEY` | 采集客户端推送鉴权（X-Ingest-Key） | 空（ingest 禁用） |
 | `SERVER_PORT` | 后端端口 | 8080 |

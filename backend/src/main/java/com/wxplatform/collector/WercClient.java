@@ -481,6 +481,42 @@ public class WercClient {
         }
     }
 
+    private Map<String, String> friendNames = Map.of();
+    private Instant friendNamesUntil = Instant.MIN;
+
+    /** 当前采集账号的好友备注优先。目录不可用时不阻断朋友圈，也不继续使用过期备注。 */
+    synchronized Map<String, String> friendNames() {
+        if (Instant.now().isBefore(friendNamesUntil)) {
+            return friendNames;
+        }
+        try {
+            JsonNode result = webClient.get()
+                    .uri(builder -> builder.path("/api/v1/contacts/friends")
+                            .queryParam("account_id", properties.getAccountId()).build())
+                    .retrieve().onStatus(HttpStatusCode::isError, this::toError)
+                    .bodyToMono(JsonNode.class).block(Duration.ofSeconds(3));
+            if (result == null || !result.path("data").isArray()
+                    || !result.path("account_id").asString("").equals(properties.getAccountId())) {
+                throw new IllegalStateException("Invalid friend directory");
+            }
+            Map<String, String> names = new LinkedHashMap<>();
+            for (JsonNode friend : result.path("data")) {
+                String user = friend.path("username").asString("");
+                String name = friend.path("remark").asString("").strip();
+                if (name.isEmpty()) name = friend.path("nickname").asString("").strip();
+                if (!user.isBlank() && !name.isEmpty()) names.put(user, name);
+            }
+            friendNames = Map.copyOf(names);
+            friendNamesUntil = Instant.now().plusSeconds(300);
+        } catch (RuntimeException e) {
+            log.warn("朋友圈无法读取好友备注，请检查 friends:read 权限和采集端状态：{}",
+                    e instanceof WercApiException api ? api.getStatus() : e.getClass().getSimpleName());
+            friendNames = Map.of();
+            friendNamesUntil = Instant.now().plusSeconds(30);
+        }
+        return friendNames;
+    }
+
     /** Author candidate aggregated from cached moments. */
     public record MomentAuthor(String username, String nickname, boolean enterprise,
                                long count) {
@@ -489,14 +525,20 @@ public class WercClient {
     public record MomentAuthors(List<MomentAuthor> authors, long scanned, boolean complete) {
     }
 
-    /**
-     * Aggregate authors by paging the moments cache (newest first), up to
-     * {@code maxPages} pages. Chosen over the contacts endpoint: it needs
-     * only moments:read (contacts needs contacts:read) and lists exactly
-     * the authors present in the cache, with counts. Moment rows carry no
-     * author nickname, so nickname is filled opportunistically from
-     * like/comment interactions by the same username when seen, else null.
-     */
+    static void collectNicknames(JsonNode row, Map<String, String> nicknames) {
+        JsonNode details = row.path("content").path("details");
+        for (String kind : List.of("likes", "comments")) {
+            for (JsonNode interaction : details.path(kind)) {
+                String user = interaction.path("username").asString("");
+                String nickname = interaction.path("nickname").asString("").strip();
+                if (!user.isBlank() && !nickname.isEmpty() && !nickname.equals(user)) {
+                    nicknames.putIfAbsent(user, nickname);
+                }
+            }
+        }
+    }
+
+    /** Only list authors present in the cache, with interaction nicknames as fallback. */
     public MomentAuthors momentAuthors(int maxPages) {
         Map<String, Long> counts = new LinkedHashMap<>();
         Map<String, String> nicknames = new LinkedHashMap<>();
@@ -514,16 +556,7 @@ public class WercClient {
                 if (!username.isBlank()) {
                     counts.merge(username, 1L, Long::sum);
                 }
-                JsonNode details = row.path("content").path("details");
-                for (String kind : List.of("likes", "comments")) {
-                    for (JsonNode interaction : details.path(kind)) {
-                        String user = interaction.path("username").asString("");
-                        String nickname = interaction.path("nickname").asString("");
-                        if (!user.isBlank() && !nickname.isBlank()) {
-                            nicknames.putIfAbsent(user, nickname);
-                        }
-                    }
-                }
+                collectNicknames(row, nicknames);
             }
             cursor = result.path("next").isString() ? result.path("next").asString() : null;
             if (cursor == null || cursor.isBlank()) {
