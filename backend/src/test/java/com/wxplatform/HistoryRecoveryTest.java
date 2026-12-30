@@ -30,13 +30,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 自动加载历史数据：分页游标断点续拉、只入已注册群（私聊/未注册过滤）、
- * id 与原生编号去重、软删除不复活、指定群扫描不推进共享游标。
+ * id 与原生编号去重、主动补读恢复软删除、指定群扫描不推进共享游标。
  * 采集端用桩 WebClient 按 recovered 接口形态返回。
  */
 @SpringBootTest
@@ -203,20 +202,25 @@ class HistoryRecoveryTest {
     }
 
     @Test
-    void restartDoesNotResurrectDeletedAndGroupScanKeepsCursor() throws Exception {
+    void restartRestoresDeletedOnceAndGroupScanKeepsCursor() throws Exception {
         recovery.start(null, false);
         awaitDone();
-        jdbc.update("UPDATE wx_message SET deleted_at = NOW() WHERE recovered_id = 'rec-a'");
+        jdbc.update("UPDATE wx_message SET deleted_at = NOW() WHERE recovered_id IN ('rec-a','rec-d','rec-f')");
+        jdbc.update("UPDATE wx_attachment a JOIN wx_message m ON m.id = a.message_id SET a.deleted_at = m.deleted_at");
+        jdbc.update("UPDATE wx_message SET recovered_id = NULL WHERE native_key = '222'");
         long before = jdbc.queryForObject("SELECT COUNT(*) FROM wx_message", Long.class);
 
-        // 从头重新扫描：全部去重，已软删除的不复活、不新增。
+        // 按补读 ID 和原生编号原位恢复，重复返回的 A 只恢复一次。
         recovery.start(null, true);
         Map<String, Object> restarted = awaitDone();
         assertEquals(0, num(restarted, "inserted"));
-        assertEquals(5, num(restarted, "duplicates"));
+        assertEquals(3, num(restarted, "restored"));
+        assertEquals(2, num(restarted, "duplicates"));
         assertEquals(before, jdbc.queryForObject("SELECT COUNT(*) FROM wx_message", Long.class));
-        assertNotNull(jdbc.queryForObject("SELECT deleted_at FROM wx_message "
-                + "WHERE recovered_id = 'rec-a'", java.sql.Timestamp.class));
+        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM wx_message WHERE deleted_at IS NULL "
+                + "AND event_kind='HISTORY' AND reply_reason='NOT_LIVE'", Long.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM wx_attachment WHERE deleted_at IS NULL", Long.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM wx_ai_reply_job", Long.class));
 
         // id 相同但摘要变化（本机改过）：不覆盖已保存原文。
         var changed = persistence.saveRecovered("acct_test", RecoveredMessage.parse(db.parse(
@@ -232,6 +236,8 @@ class HistoryRecoveryTest {
         recovery.start(groupId, false);
         Map<String, Object> groupJob = awaitDone();
         assertEquals(groupId, groupJob.get("groupId"));
+        assertEquals(0, num(groupJob, "restored"));
+        assertEquals(5, num(groupJob, "duplicates"));
         assertEquals(1, num(groupJob, "skippedOther")); // other@chatroom 在指定群之外
         assertTrue(requests.stream().anyMatch(u -> u.contains("after=0")));
         assertEquals(3, Db.number(recovery.status(), "cursor"));

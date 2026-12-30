@@ -11,16 +11,20 @@
     const status = select(Object.entries(states).map(([value, label]) => ({value, label})), candidate ? 'TODO' : t.status);
     const path = '/api/me/tasks/' + t.id;
     const body = () => ({revision: t.revision, dueOn: due.value || null, note: note.value});
-    return h('div', {class: 'item'}, h('div', {class: 'item-head'}, h('h3', {}, t.title),
-      h('div', {}, t.overdue ? tag('已逾期', 'bad') : t.dueToday ? tag('今天到期', 'warn') : null)),
+    return h('article', {class: 'item task-item'}, h('div', {class: 'item-head'}, h('h3', {}, t.title),
+      h('div', {class: 'actions'}, t.dueOn ? h('span', {class: 'meta'}, '截止 ' + t.dueOn) : null,
+        t.overdue ? tag('已逾期', 'bad') : t.dueToday ? tag('今天到期', 'warn') : null,
+        tag(candidate ? '待确认' : states[t.status], t.status === 'DONE' ? 'ok' : ''))),
       t.detail ? h('p', {class: 'body-text'}, t.detail) : null,
       h('div', {class: 'meta'}, [t.projectName, t.meetingTitle && '会议：' + t.meetingTitle, t.dueText && '原话日期：' + t.dueText].filter(Boolean).join(' · ')),
       t.evidence.length ? h('details', {}, h('summary', {}, '会议原话'), t.evidence.map(l => h('div', {class: 'meta'},
         clock(l.startMs) + (l.speaker || '未知发言人') + '：' + l.body))) : null,
+      t.note && !candidate ? h('p', {class: 'body-text task-note'}, '进展：' + t.note) : null,
+      h('details', {class: 'task-editor', open: candidate}, h('summary', {}, candidate ? '确认负责人' : '更新进展与状态'),
       h('div', {class: 'form'}, field('截止日期', due), candidate ? null : field('状态', status), field(candidate ? '说明或拒绝原因' : '进展', note, null, true)),
       h('div', {class: 'actions'}, candidate ? [button('确认由我负责', e => run(() => api(path + '/confirm', 'POST', body()), '已确认', e.target), 'primary'),
         button('不是我的', e => run(() => api(path + '/reject', 'POST', body()), '已退回', e.target))]
-        : button('保存', e => run(() => api(path, 'PATCH', {...body(), status: status.value}), '已保存', e.target), 'primary')));
+        : button('保存', e => run(() => api(path, 'PATCH', {...body(), status: status.value}), '已保存', e.target), 'primary'))));
   }
 
   const list = (title, tasks, empty) => tasks.length || empty

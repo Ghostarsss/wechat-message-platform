@@ -75,7 +75,7 @@ public class MessagePersistenceService {
     }
 
     public enum Outcome {
-        STORED, DUPLICATE, SKIPPED, QUARANTINED
+        STORED, RESTORED, DUPLICATE, SKIPPED, QUARANTINED
     }
 
     /** messageId is null when the message was skipped or quarantined. */
@@ -159,17 +159,18 @@ public class MessagePersistenceService {
      * 不触发回复、提醒或订阅，附件只有元数据、不进下载队列。
      *
      * <p>去重顺序：补读稳定 id → 原生编号（与实时/导入的同一条合并，并把
-     * recovered_id 补到已有行上）。已软删除的匹配行只算重复，绝不复活；
+     * recovered_id 补到已有行上）。主动补读可原位恢复软删除行；
      * id 相同但 content_digest 不同（本机改过）也不覆盖已保存的原文。
      * 调用方负责先按已注册群过滤（私聊和未注册群不进这里）。
      */
     @Transactional(rollbackFor = Exception.class)
     public SaveResult saveRecovered(String accountId, RecoveredMessage row) {
         Map<String, Object> byRecovered = db.one(
-                "SELECT id, recovered_digest, deleted_at FROM wx_message "
+                "SELECT id, conversation_id, recovered_digest, deleted_at FROM wx_message "
                         + "WHERE account_id = ? AND recovered_id = ? FOR UPDATE",
                 accountId, row.recoveredId());
-        if (byRecovered != null) {
+        if (byRecovered != null && (byRecovered.get("deletedAt") == null
+                || !row.conversationId().equals(byRecovered.get("conversationId")))) {
             boolean changed = !row.contentDigest().equals(byRecovered.get("recoveredDigest"));
             return new SaveResult(Outcome.DUPLICATE, changed ? "DIGEST_CHANGED" : null,
                     Db.number(byRecovered, "id"), null);
@@ -178,11 +179,15 @@ public class MessagePersistenceService {
             Map<String, Object> existing = db.one(
                     "SELECT id, deleted_at FROM wx_message WHERE account_id = ? "
                             + "AND conversation_id = ? AND native_key = ? AND message_type = ? "
-                            + "ORDER BY id LIMIT 1 FOR UPDATE",
+                            + "ORDER BY deleted_at IS NULL DESC, id LIMIT 1 FOR UPDATE",
                     accountId, row.conversationId(), row.nativeKey(), row.messageType());
             if (existing != null) {
                 long messageId = Db.number(existing, "id");
-                if (existing.get("deletedAt") == null) {
+                // JSONL 可能已重新导入同一条消息，优先保留可见行，避免恢复出第二份。
+                if (existing.get("deletedAt") != null) {
+                    return restoreRecovered(byRecovered != null ? byRecovered : existing, row);
+                }
+                if (byRecovered == null) {
                     // 把补读身份补到已有行，下次重复返回直接按 id 合并；
                     // 发言人缺失时一并补齐（来自本机消息库，可信）。
                     try {
@@ -200,6 +205,9 @@ public class MessagePersistenceService {
                 }
                 return new SaveResult(Outcome.DUPLICATE, null, messageId, null);
             }
+        }
+        if (byRecovered != null) {
+            return restoreRecovered(byRecovered, row);
         }
         WxMessage entity = new WxMessage();
         entity.setAccountId(accountId);
@@ -254,6 +262,28 @@ public class MessagePersistenceService {
         log.debug("stored recovered message account={} type={} conversation={}",
                 accountId, row.messageType(), row.conversationId());
         return new SaveResult(Outcome.STORED, null, entity.getId(), attachmentId);
+    }
+
+    /** 仅用于主动补读，调用方已锁定消息。只恢复同批清空的资料，不重启回复和投递任务。 */
+    private SaveResult restoreRecovered(Map<String, Object> existing, RecoveredMessage row) {
+        long id = Db.number(existing, "id");
+        Object deletedAt = existing.get("deletedAt");
+        db.update("UPDATE wx_message SET deleted_at = NULL, event_kind = 'HISTORY', reply_reason = 'NOT_LIVE', "
+                        + "recovered_digest = IF(recovered_id IS NULL, ?, recovered_digest), "
+                        + "recovered_id = COALESCE(recovered_id, ?) WHERE id = ?",
+                row.contentDigest(), row.recoveredId(), id);
+        for (String table : java.util.List.of("wx_attachment", "wx_message_project")) {
+            db.update("UPDATE " + table + " SET deleted_at = NULL WHERE message_id = ? AND deleted_at = ?",
+                    id, deletedAt);
+        }
+        for (Map<String, Object> version : db.rows("SELECT id FROM kb_version "
+                + "WHERE message_id = ? AND deleted_at = ? FOR UPDATE", id, deletedAt)) {
+            long versionId = Db.number(version, "id");
+            db.update("UPDATE kb_version SET deleted_at = NULL WHERE id = ?", versionId);
+            search.version(versionId);
+        }
+        search.message(id);
+        return new SaveResult(Outcome.RESTORED, null, id, null);
     }
 
     private SaveResult insert(ParsedMessage parsed, String instance, EventKind kind) {

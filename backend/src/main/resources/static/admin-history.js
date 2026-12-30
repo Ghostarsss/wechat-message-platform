@@ -69,19 +69,34 @@
   }
 
   const recoveryStates = {RUNNING: ['加载中', 'warn'], DONE: ['已完成', 'ok'], FAILED: ['失败', 'bad']};
+  let importMode = 'auto';
+  let pollTimer;
+  let selectedScope = '';
+  let scanAll = false;
+  const groupLabel = g => g.displayName + ' · ' + g.accountId.slice(0, 8) + (g.collectionEnabled ? '' : '（已暂停）');
 
   function recoveryPanel(groups, recovery) {
-    const hint = '从采集端自动补读本机微信已保存的聊天记录，只入库已注册群；个人聊天和未注册群不保存。'
-      + '历史只覆盖本机已保存的记录，可能不完整（采集端 historical_complete 恒为 false）。'
-      + '加载的消息只存档检索，不触发自动回复、提醒或订阅；附件只有名称、大小等元数据，没有原文件。';
+    const hint = '读取本机微信保存的群聊记录，仅用于存档和检索。';
     if (!recovery || recovery.error) {
       return panel('自动加载历史数据', hint,
-        h('p', {class: 'empty'}, '状态读取失败：' + ((recovery && recovery.error) || '未知错误')));
+        h('p', {class: 'empty'}, '状态读取失败：' + ((recovery && recovery.error) || '未知错误')), button('重试', refresh));
     }
     const job = recovery.job;
-    const scope = select([{value: '', label: '全部已注册群（从断点续拉）'}]
-      .concat(groups.map(g => ({value: g.id, label: '只加载：' + g.displayName + '（从头扫描该群）'}))));
-    const restart = checkbox('全部群时从头重新扫描（新注册的群补旧数据用，已入库的自动去重）', false);
+    if (!groups.some(g => String(g.id) === selectedScope)) selectedScope = '';
+    const scope = select([{value: '', label: '全部已登记群'}]
+      .concat(groups.map(g => ({value: g.id, label: groupLabel(g)}))), selectedScope);
+    const restart = checkbox('从头重新扫描', scanAll);
+    const scopeNote = h('div', {class: 'wf-note'});
+    function updateScope() {
+      selectedScope = scope.value;
+      scanAll = restart.input.checked;
+      restart.node.hidden = Boolean(selectedScope);
+      scopeNote.textContent = selectedScope || scanAll
+        ? '从头扫描' + (selectedScope ? '所选群' : '全部已登记群') + '，恢复能读到且符合保留规则的已清空消息。'
+        : '已处理到第 ' + recovery.cursor + ' 批，本次仅加载新增批次。恢复已清空的消息，请指定群或从头重新扫描。';
+    }
+    scope.onchange = restart.input.onchange = updateScope;
+    updateScope();
     const load = button(recovery.running ? '正在加载…' : '加载历史数据', e => {
       const groupId = scope.value ? Number(scope.value) : null;
       run(() => api('/api/admin/history-recovery/start', 'POST',
@@ -89,11 +104,16 @@
         '已开始加载，进度会自动刷新', e.target);
     }, 'primary');
     load.disabled = recovery.running || !recovery.configured || !groups.length;
-    const lines = [];
+    const lines = [h('div', {class: 'wf-scope'}, field('加载范围', scope), restart.node, load), scopeNote];
     if (!recovery.configured) lines.push(h('div', {class: 'meta'}, '采集端未配置（werc.base-url / account-id / token），暂时不能加载。'));
     if (!groups.length) lines.push(h('p', {class: 'empty'}, '请先登记群，再加载历史数据。'));
-    lines.push(h('div', {class: 'meta'}, '断点游标：已处理到补读批 ' + recovery.cursor
-      + '。再次点击只拉新增批次；指定群加载不推进这个游标。'));
+    lines.push(h('details', {class:'wf-more'}, h('summary', {}, '补读范围与限制'),
+      h('p', {class:'meta'}, '仅保存已登记群，不保存私聊和未登记群。记录可能不完整，新补读的附件只有名称、大小等元数据。不会触发自动回复、提醒或订阅。指定群扫描不改变全局断点（第 ' + recovery.cursor + ' 批）。')));
+    return [panel('自动加载历史数据', hint, lines), recoveryResult(job)];
+  }
+
+  function recoveryResult(job) {
+    const lines = [];
     if (job) {
       const [label, kind] = recoveryStates[job.status] || [job.status, ''];
       const total = job.collectorPages;
@@ -103,39 +123,38 @@
           + (job.restart ? '（从头扫描）' : '')),
           h('div', {class: 'meta'}, job.createdBy + ' 于 ' + time(job.createdAt) + ' 触发 · ' + progress)),
         tag(label, kind)));
-      lines.push(table(['项目', '条数', '说明'], [
-        ['拉取', job.fetched, '本次从采集端读到的行（含私聊和未注册群）'],
-        ['新增入库', job.inserted, '已注册群的新消息'],
-        ['重复', job.duplicates, '已有消息，不重复保存；已清空的不会恢复'],
-        ['失败', job.failed, '格式错误或入库失败的行'],
+      if (total > 0) lines.push(h('progress', {class:'wf-progress', max:total, value:job.cursorAfter, 'aria-label':'已处理批次'}));
+      lines.push(h('div', {class:'wf-stats'}, [
+        ['拉取', job.fetched], ['新增入库', job.inserted], ['已恢复', job.restored ?? 0, 'restored'],
+        ['重复', job.duplicates], ['失败', job.failed, job.failed ? 'failed' : '']
+      ].map(([name, count, cls]) => h('div', {class:cls}, h('span', {}, name), h('strong', {}, count)))));
+      const skipped = Number(job.skippedPersonal) + Number(job.skippedUnregistered) + Number(job.skippedOther);
+      lines.push(h('details', {class:'wf-more'}, h('summary', {}, '跳过 ' + skipped + ' 条 · 查看统计说明'),
+        h('p', {class:'meta'}, '拉取包含私聊和未登记群。恢复时一并显示同批清空的附件和项目关联。重复的消息不会再次保存。失败表示格式错误或未能入库。'),
+        table(['项目', '条数', '说明'], [
         ['跳过未注册群', job.skippedUnregistered, '先登记群，再指定该群加载或从头扫描'],
         ['跳过个人聊天', job.skippedPersonal, '默认不采集'],
         ['跳过其他', job.skippedOther, '指定群之外、已清理区间或超过保留天数']
-      ].map(r => [r[0], String(r[1]), r[2]])));
+      ].map(r => [r[0], String(r[1]), r[2]]))));
       if (job.collectorRows !== null && job.collectorRows !== undefined) {
         lines.push(h('div', {class: 'meta'}, '采集端已保存补读 ' + job.collectorRows + ' 行'
           + (job.pendingSources ? '，仍有 ' + job.pendingSources + ' 个来源在补读，稍后再点一次加载增量' : '')
-          + (job.observedThrough ? '，补读水位 ' + time(new Date(job.observedThrough * 1000).toISOString()) : '')
+          + (job.observedThrough ? '，补读至 ' + new Date(job.observedThrough * 1000).toLocaleString('zh-CN') : '')
           + '。历史可能不完整。'));
       }
       if (job.errorMessage) lines.push(h('div', {class: 'meta'}, '原因：' + job.errorMessage));
     }
-    return panel('自动加载历史数据', hint,
-      h('div', {class: 'form'}, field('加载范围', scope), restart.node,
-        h('div', {class: 'actions wide'}, load)),
-      lines);
+    return job ? panel('最近一次补读', null, lines) : null;
   }
 
   Admin.addTab({
     id: 'history', title: '历史导入',
     async render() {
+      clearTimeout(pollTimer);
       const [groups, batches, recovery] = await Promise.all([api('/api/admin/groups'),
         api('/api/admin/imports'),
         api('/api/admin/history-recovery/status').catch(e => ({error: e.message}))]);
-      if (batches.some(b => busy.includes(b.status)) || (recovery && recovery.running)) {
-        setTimeout(() => { if (location.hash === '#history' && !document.querySelector('#view form :focus')) refresh(); }, 3000);
-      }
-      const group = select(groups.map(g => ({value: g.id, label: g.displayName})));
+      const group = select(groups.map(g => ({value: g.id, label: groupLabel(g)})));
       const file = h('input', {type: 'file', accept: '.jsonl', required: true});
       const from = h('input', {type: 'date', required: true});
       const until = h('input', {type: 'date', required: true});
@@ -149,10 +168,46 @@
           includePurged: purged.input.checked});
         await upload(batch, chosen);
       }, '上传完成，正在检查');
-      return [recoveryPanel(groups, recovery),
-        panel('导入群聊历史', '导入的消息只用于查看、检索和总结，不会触发自动回复。先检查，确认后才入库。',
-        groups.length ? create : h('p', {class: 'empty'}, '请先登记群。')),
-        panel('导入批次', null, batches.length ? batches.map(item) : h('p', {class: 'empty'}, '还没有导入过。'))];
+      const auto = h('div', {}, recoveryPanel(groups, recovery));
+      const batchPanel = rows => panel('导入批次 · ' + rows.length, null, rows.length ? rows.map(item) : h('p', {class:'empty'}, '还没有导入过。'));
+      const records = h('div', {}, batchPanel(batches));
+      const files = h('div', {}, panel('导入群聊历史', '先上传检查，确认后才入库。仅用于查看、检索和总结，不触发自动回复。',
+        groups.length ? create : h('p', {class: 'empty'}, '请先登记群。')), records);
+      const autoBtn = button('自动补读', () => choose('auto'));
+      const fileBtn = button('文件导入', () => choose('file'));
+      const nav = h('div', {class:'wf-nav', role:'group', 'aria-label':'导入方式'}, autoBtn, fileBtn);
+      function choose(mode) {
+        importMode = mode;
+        auto.hidden = mode !== 'auto';
+        files.hidden = mode !== 'file';
+        autoBtn.setAttribute('aria-pressed', String(!auto.hidden));
+        fileBtn.setAttribute('aria-pressed', String(!files.hidden));
+      }
+      choose(importMode);
+      // 仅刷新任务结果，保留文件选择、未提交表单和当前加载范围。
+      function schedule(state, rows) {
+        autoBtn.textContent = state.running ? '自动补读 · 加载中' : '自动补读';
+        const pending = rows.filter(b => b.status === 'READY').length;
+        fileBtn.textContent = pending ? '文件导入 · ' + pending + ' 待确认' : '文件导入';
+        const checking = rows.some(b => busy.includes(b.status));
+        if (!checking && !state.running) return;
+        pollTimer = setTimeout(async () => {
+          if (!nav.isConnected) return;
+          try {
+            const [next, list] = await Promise.all([state.running ? api('/api/admin/history-recovery/status') : state,
+              checking ? api('/api/admin/imports') : rows]);
+            if (!nav.isConnected) return;
+            if (state.running) {
+              if (next.running && next.job && auto.children.length === 2) auto.lastElementChild.replaceWith(recoveryResult(next.job));
+              else auto.replaceChildren(...[recoveryPanel(groups, next)].flat().filter(Boolean));
+            }
+            if (checking) records.replaceChildren(batchPanel(list));
+            schedule(next, list);
+          } catch (error) { if (nav.isConnected) { notice(error.message, true); schedule(state, rows); } }
+        }, 3000);
+      }
+      schedule(recovery, batches);
+      return h('div', {class:'wf-page'}, nav, auto, files);
     }
   });
 
@@ -167,7 +222,7 @@
       if (!groups.length) return h('p', {class: 'empty'}, '请先登记群。');
       const groupId = groups.some(g => g.id === chosen) ? chosen : groups[0].id;
       const months = await api('/api/admin/conversations/' + groupId + '/months');
-      const group = select(groups.map(g => ({value: g.id, label: g.displayName})), groupId,
+      const group = select(groups.map(g => ({value: g.id, label: groupLabel(g)})), groupId,
         {onchange: () => { chosen = Number(group.value); refresh(); }});
       const day = h('input', {type: 'date', value: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)});
       const list = h('div', {});
@@ -189,7 +244,7 @@
       day.onchange = () => load();
       load();
       return [panel('会话时间线', '实时消息、历史导入和平台发送合并显示。', h('div', {class: 'form'}, field('群', group), field('日期', day))),
-        panel('有记录的月份', '没有列出的月份只表示平台没有记录。', table(['月份', '消息数', '其中历史导入', ''],
+        h('details', {class:'panel wf-more'}, h('summary', {}, '有记录的月份 · ' + months.length), table(['月份', '消息数', '其中历史导入', ''],
           months.map(m => [m.month, String(m.total), String(m.imported),
             button('查看', () => { day.value = m.month + '-01'; load(); })]), '还没有消息。')),
         panel('消息', null, list)];

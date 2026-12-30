@@ -1,0 +1,38 @@
+.wf-page { min-width:0; grid-column:1/-1; overflow-wrap:anywhere }
+.wf-page [hidden] { display:none!important }
+.wf-nav { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:18px; padding:4px; width:fit-content; background:#e8edf6; border-radius:12px }
+.wf-nav .btn { color:#54637b; border:none; background:transparent; box-shadow:none; padding:8px 15px; border-radius:9px; font-size:13px }
+.wf-nav .btn:hover { color:#264dc2; background:#f6f9ff }
+.wf-nav .btn[aria-pressed=true] { color:#315ce8; background:white; box-shadow:0 1px 4px #1529541c }
+.wf-page .panel { margin-bottom:16px; min-width:0 }
+.wf-scope,.wf-editor { display:flex; flex-wrap:wrap; align-items:end; gap:14px; margin:14px 0 }
+.wf-editor>:first-child,.wf-scope>.field { flex:1 1 240px; min-width:0 }
+.wf-scope .check { padding:8px 4px }
+.wf-scope .btn,.wf-editor .btn { min-height:38px; padding-inline:18px }
+.wf-note { padding:11px 14px; color:#34558f; background:#f0f5ff; border-radius:9px; font-size:13px }
+.wf-more,.wf-group details { margin-top:12px }
+.wf-more summary,.wf-group summary { color:#315ce8; cursor:pointer; font-size:13px; font-weight:550 }
+.wf-more[open] summary { margin-bottom:12px }
+.wf-progress { accent-color:#315ce8; height:6px; width:100%; display:block; margin-top:16px; border:none; border-radius:12px; overflow:hidden }
+.wf-progress::-webkit-progress-bar { background:#ebeff7 }
+.wf-progress::-webkit-progress-value { background:#315ce8 }
+.wf-stats { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin:16px 0 }
+.wf-stats>div { background:#f6f8fc; border-radius:10px; padding:13px 16px; min-width:0 }
+.wf-stats span { font-size:12px; color:#596780 }
+.wf-stats strong { display:block; font-size:24px; font-variant-numeric:tabular-nums; line-height:1.4; margin-top:4px }
+.wf-stats .restored { background:#ebf8f2; color:#08754b }
+.wf-stats .failed { background:#fff1f2; color:#bb3344 }
+.wf-page .wf-group .actions { margin:0 }
+.wf-page .wf-group .item-head { align-items:center }
+.wf-group .wf-editor { border-top:1px solid #e7ecf4; padding-top:12px }
+.wf-page .wf-editor .checks { align-self:center }
+@media(max-width:760px){
+  .wf-stats { grid-template-columns:repeat(auto-fit,minmax(84px,1fr)); gap:6px }
+  .wf-stats>div { padding:10px }
+  .wf-stats strong { font-size:20px }
+  .wf-nav .btn { padding:8px; font-size:12px }
+  .wf-editor,.wf-scope { gap:8px }
+  .wf-scope>.field { flex-basis:100% }
+  .wf-scope .btn { margin-left:auto }
+  .wf-page .table-wrap table { min-width:490px }
+}

@@ -112,6 +112,9 @@ Admin.addTab({
         + (v.timestamp ? ' · ' + fmtTs(v.timestamp) : ''))));
     }
 
+    const drawer = h('dialog', {class:'ws-moment', 'aria-label':'动态详情'},
+      h('div', {class:'item-head'}, h('h2', {}, '动态详情'), button('关闭', () => drawer.close())), detailBox);
+    drawer.addEventListener('close', () => detailBox.replaceChildren());
     function renderDetail(moment) {
       const c = moment?.content;
       const d = c?.details || {};
@@ -133,7 +136,8 @@ Admin.addTab({
         interactionLines(d.likes, 'like', [...(d.likes || []), ...(d.comments || [])]),
         h('h3', {}, '评论（' + (d.comments?.length ?? c?.cached_comment_count ?? 0) + '）'),
         interactionLines(d.comments, 'comment', [...(d.likes || []), ...(d.comments || [])])));
-      detailBox.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      if (drawer.isConnected && !drawer.open) drawer.showModal();
+      drawer.scrollTop = 0;
     }
 
     async function showDetail(snsId, control) {
@@ -300,8 +304,8 @@ Admin.addTab({
     author.addEventListener('focus', () => loadAuthors(), {once: true});
     queueMicrotask(() => load(true));
 
-    return [panel('朋友圈', '读取采集端本地已缓存的朋友圈动态（需采集端令牌具备 moments:read，图片/视频查看下载还需 media:read）。手机/微信里没刷到过的动态本地没有，评论/点赞也只有本地缓存到的。',
-      filters, status, list),
-      panel('动态详情', '点列表里的“查看详情”后显示文本、媒体、点赞、评论、位置与链接。', detailBox)];
+    return panel('朋友圈', '仅显示本机缓存的动态、评论和点赞。', filters,
+      h('details', {}, h('summary', {}, '查看权限说明'), h('p', {class:'hint'},
+        '读取动态需要 moments:read，查看或下载图片和视频还需要 media:read。')), status, list, drawer);
   }
 });

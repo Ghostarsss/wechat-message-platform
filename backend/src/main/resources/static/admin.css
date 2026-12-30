@@ -9,10 +9,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topbar p{margin:2px 0 0;color:var(--muted);font-size:13px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .btn{display:inline-block;border:1px solid var(--line);border-radius:8px;background:#fff;color:#344054;padding:7px 13px;font-weight:600;text-decoration:none;cursor:pointer}
-.btn:hover{border-color:#c8d0e2;background:#fafbff}
+.btn:hover{border-color:#b8c8ed;background:#f6f9ff;color:#2445b6}
 .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-.btn.primary:hover{background:var(--primary-dark)}
-.btn.danger{color:var(--red);border-color:#f0c9cc}
+.btn.primary:hover{background:var(--primary-dark);color:white}
+.btn.danger{color:var(--red);border-color:#efcdd2}.btn.danger:hover{background:var(--red-bg)}
 .btn.small{padding:4px 10px;font-size:13px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px}

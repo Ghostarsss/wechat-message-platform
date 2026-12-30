@@ -5,6 +5,8 @@ const Admin = (() => {
   const tabs = [];
   let current = null;
   let renderToken = 0;
+  let showPage;
+  const selected = new Map();
   const $ = id => document.getElementById(id);
 
   /** h('button', {class: 'btn', onclick: fn}, 'text', childNode) */
@@ -103,16 +105,52 @@ const Admin = (() => {
   const tag = (text, kind = '') => h('span', {class: 'tag ' + kind}, text);
   const button = (label, onclick, kind = '') => h('button', {class: 'btn small ' + kind, type: 'button', onclick}, label);
 
+  // Keep related actions on one page without stacking unrelated forms above long lists.
+  // Panels stay mounted so switching sections preserves inputs and file selections.
+  function organize(id, content) {
+    const parts = [content].flat();
+    if (!showPage || !parts.every(p => p?.matches?.('.panel'))) return parts;
+    const layouts = {
+      collector:[[2,'本机直连'],[0,'Windows 采集端',1],[3,'消息隔离']],
+      archive:[[1,'保留与清理'],[2,'附件文件'],[0,'清空全部消息']],
+      members:[[0,'成员名册',2],[1,'项目身份',3]],
+      users:[[0,'账号列表'],[2,'新增账号'],[1,'修改密码']],
+      outbox:[[0,'审核与发送记录'],[1,'新建消息']],
+      mail:[[1,'收件箱'],[0,'邮箱管理',2]],
+      meetings:[[1,'会议记录'],[0,'导入逐字稿']],
+      knowledge:[[1,'公司与项目资料'],[2,'群文件'],[0,'上传资料'],[3,'检索状态']],
+      tasks:[[0,'进行中'],[1,'添加待办'],...(parts[2] ? [[2,'已结束']] : [])],
+      subscriptions:[[0,'提醒记录'],[1,'提醒规则',2]],
+      ai:[[0,'助手设置'],[1,'回复任务']],reports:[[0,'报告'],[1,'定时设置']]
+    };
+    const layout = layouts[id];
+    if (!layout || layout.some(([i,,j]) => !parts[i] || (j != null && !parts[j]))) return parts;
+    const panels = layout.map(([i,,j]) => j == null ? [parts[i]] : [parts[i],parts[j]]);
+    // If a page adds conditional sections, never hide an unclassified one.
+    const rest = parts.filter(p => !panels.flat().includes(p));
+    const bar = h('div',{class:'ws-switch',role:'group','aria-label':'页面分区'});
+    function selectSection(n) {
+      selected.set(id,n);
+      panels.forEach((group,i) => {
+        bar.children[i].setAttribute('aria-pressed',String(i === n));
+        group.forEach(panel => panel.hidden = i !== n);
+      });
+    }
+    layout.forEach(([,label],i) => bar.append(h('button',{type:'button',onclick:() => selectSection(i)},label)));
+    selectSection(selected.get(id) || 0);
+    return [bar,...panels.flat(),...rest];
+  }
+
   async function refresh() {
     const token = ++renderToken;
     const tab = tabs.find(t => t.id === current);
-    for (const node of $('tabs').children) {
+    if (!showPage) for (const node of $('tabs').children) {
       if (node.dataset.id === current) node.setAttribute('aria-current', 'page');
       else node.removeAttribute('aria-current');
     }
     try {
       const content = await tab.render();
-      if (token === renderToken) $('view').replaceChildren(...[content].flat());
+      if (token === renderToken) $('view').replaceChildren(...organize(tab.id,content));
     } catch (error) {
       if (token !== renderToken) return;
       $('view').replaceChildren(h('p', {class: 'empty'}, '内容没有加载成功。'), button('重新加载', () => open(current)));
@@ -123,11 +161,24 @@ const Admin = (() => {
   function open(id) {
     current = id;
     history.replaceState(null, '', '#' + id);
+    if (showPage) {
+      showPage(id);
+      $('view').replaceChildren(h('p',{class:'ws-loading',role:'status'},'正在加载…'));
+    }
     notice('');
     return refresh();
   }
 
   function start() {
+    if (typeof Workspace !== 'undefined') {
+      const route = () => tabs.find(t => t.id === location.hash.slice(1))?.id || tabs[0].id;
+      showPage = Workspace.mount(route(),tabs);
+      const refreshButton = button('刷新', () => open(current));
+      refreshButton.prepend(Workspace.icon('refresh'));
+      $('pageActions').append(refreshButton);
+      window.addEventListener('hashchange', () => open(route()));
+      return open(route());
+    }
     $('tabs').replaceChildren(...tabs.map(t => h('button', {type: 'button', 'data-id': t.id, onclick: () => open(t.id)}, t.title)));
     $('logoutBtn').onclick = () => Auth.logout();
     const wanted = location.hash.slice(1);

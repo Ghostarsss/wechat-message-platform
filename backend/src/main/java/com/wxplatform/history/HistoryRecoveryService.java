@@ -157,6 +157,7 @@ public class HistoryRecoveryService {
     private static final class Counts {
         long fetched;
         long inserted;
+        long restored;
         long duplicates;
         long failed;
         long skippedUnregistered;
@@ -206,9 +207,9 @@ public class HistoryRecoveryService {
                 }
             }
             finish(jobId, "DONE", null);
-            log.info("history recovery job {} done fetched={} inserted={} duplicates={} failed={} "
+            log.info("history recovery job {} done fetched={} inserted={} restored={} duplicates={} failed={} "
                             + "skippedUnregistered={} skippedPersonal={} skippedOther={} cursor={}",
-                    jobId, counts.fetched, counts.inserted, counts.duplicates, counts.failed,
+                    jobId, counts.fetched, counts.inserted, counts.restored, counts.duplicates, counts.failed,
                     counts.skippedUnregistered, counts.skippedPersonal, counts.skippedOther, after);
         } catch (RuntimeException e) {
             // 断点已随每页落库，重新触发从 after 续拉，不重复入库。
@@ -272,6 +273,7 @@ public class HistoryRecoveryService {
             }
             switch (persistence.saveRecovered(accountId, row).outcome()) {
                 case STORED -> counts.inserted++;
+                case RESTORED -> counts.restored++;
                 case DUPLICATE -> counts.duplicates++;
                 default -> counts.skippedOther++;
             }
@@ -300,11 +302,11 @@ public class HistoryRecoveryService {
                               long after, Counts counts, JsonNode collector) {
         transaction.executeWithoutResult(state -> {
             db.update("UPDATE history_recovery_job SET cursor_after = ?, fetched = ?, inserted = ?, "
-                            + "duplicates = ?, failed = ?, skipped_unregistered = ?, "
+                            + "restored = ?, duplicates = ?, failed = ?, skipped_unregistered = ?, "
                             + "skipped_personal = ?, skipped_other = ?, collector_pages = ?, "
                             + "collector_rows = ?, pending_sources = ?, observed_through = ?, "
                             + "historical_complete = ?, updated_at = ? WHERE id = ?",
-                    after, counts.fetched, counts.inserted, counts.duplicates, counts.failed,
+                    after, counts.fetched, counts.inserted, counts.restored, counts.duplicates, counts.failed,
                     counts.skippedUnregistered, counts.skippedPersonal, counts.skippedOther,
                     numberOrNull(collector, "pages"), numberOrNull(collector, "rows"),
                     numberOrNull(collector, "pending_sources"),
