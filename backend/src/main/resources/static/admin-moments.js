@@ -36,10 +36,54 @@ Admin.addTab({
     const fmtTs = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN', {hour12: false}) : '—';
     const validName = (name, id) => name?.trim() && name.trim() !== id && !/^wxid_\w+$/i.test(name.trim())
       ? name.trim() : '';
-    const displayName = user => validName(user?.display_name, user?.username)
+    const wechatName = user => validName(user?.display_name, user?.username)
       || validName(user?.nickname, user?.username) || '未知用户';
-    const authorLabel = anchor => displayName(anchor)
-      + (anchor?.username?.endsWith('@openim') ? '（企业微信）' : '');
+    const contacts = new Map();
+    let detailMoment;
+    let candidates = [];
+    const displayName = user => contacts.get(user?.username)?.fullName || wechatName(user);
+
+    function resolveContacts(rows) {
+      const users = [];
+      for (const row of rows) {
+        users.push(row.anchor?.username);
+        const details = row.content?.details || {};
+        for (const item of [...(details.likes || []), ...(details.comments || [])]) {
+          users.push(item.username, item.reply_username);
+        }
+      }
+      return Crm.names(users, contacts);
+    }
+
+    function editContact(user) {
+      const username = user.username;
+      return Crm.edit({username, wechatName:wechatName(user)}, async () => {
+        await Crm.names([username], contacts);
+        renderPage();
+        if (drawer.open && detailMoment) {
+          const top = drawer.scrollTop;
+          renderDetail(detailMoment);
+          drawer.scrollTop = top;
+        }
+        if (candidates.length) renderAuthors();
+      });
+    }
+
+    function authorInfo(user) {
+      const contact = contacts.get(user?.username);
+      return h('div', {}, h('div', {class:'actions'}, h('strong', {}, displayName(user)),
+        user?.username?.endsWith('@openim') ? tag('企业微信', 'ok') : null,
+        user?.username ? button(contact ? '编辑档案' : '绑定客户', () => editContact(user)) : null),
+        contact ? h('div', {class:'meta'}, [contact.customerName,contact.department,contact.jobTitle,contact.jobLevel,
+          wechatName(user) !== '未知用户' ? '微信：' + wechatName(user) : ''].filter(Boolean).join(' · ')) : null);
+    }
+
+    function person(user) {
+      if (!user.username) return displayName(user);
+      const contact = contacts.get(user.username);
+      return h('button', {type:'button', class:'crm-person', onclick:() => editContact(user),
+        title:contact ? Crm.label(contact) : '绑定客户'}, displayName(user));
+    }
 
     function mediaUrl(anchor, m, variant, download) {
       const q = new URLSearchParams({id: anchor.id, rowId: anchor.row_id,
@@ -103,13 +147,13 @@ Admin.addTab({
 
     function interactionLines(items, kind, all) {
       if (!items?.length) return h('p', {class: 'meta'}, kind === 'like' ? '暂无缓存点赞。' : '暂无缓存评论。');
-      const nick = new Map((all || items).map(v => [v.username, displayName(v)]));
+      const nick = new Map((all || items).map(v => [v.username, wechatName(v)]));
       const sorted = [...items].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
       return h('div', {}, sorted.map(v => h('p', {class: 'body-text'},
-        displayName(v)
-        + (v.reply_username ? ' 回复 ' + (validName(v.reply_display_name, v.reply_username)
-          || nick.get(v.reply_username) || '未知用户') : '')
-        + (v.text ? '：' + v.text : (kind === 'like' ? ' 点了赞' : ''))
+        person(v),
+        v.reply_username ? [' 回复 ', person({username:v.reply_username, display_name:v.reply_display_name,
+          nickname:nick.get(v.reply_username)})] : null,
+        (v.text ? '：' + v.text : (kind === 'like' ? ' 点了赞' : ''))
         + (v.image_count ? ' [' + v.image_count + '张图片]' : '')
         + (v.emoji_count ? ' [' + v.emoji_count + '个表情]' : '')
         + (v.deleted === true ? '（缓存标记已删除）' : '')
@@ -120,13 +164,14 @@ Admin.addTab({
       h('div', {class:'item-head'}, h('h2', {}, '动态详情'), button('关闭', () => drawer.close())), detailBox);
     drawer.addEventListener('close', () => detailBox.replaceChildren());
     function renderDetail(moment) {
+      detailMoment = moment;
       const c = moment?.content;
       const d = c?.details || {};
       const location = d.location && Object.keys(d.location).length
         ? Object.entries(d.location).map(([k, v]) => k + '：' + v).join(' · ') : null;
       detailBox.replaceChildren(h('div', {class: 'item'},
         h('div', {class: 'item-head'},
-          h('strong', {}, authorLabel(moment?.anchor)),
+          authorInfo(moment?.anchor),
           h('span', {class: 'meta'}, fmtTs(c?.timestamp) + ' · ID ' + (moment?.anchor?.id || '—'))),
         c ? null : h('p', {class: 'meta'}, '这条动态内容未解析（' + (moment?.content_status || '未知状态') + '）。'),
         d.title ? h('p', {class: 'body-text'}, d.title) : null,
@@ -149,6 +194,7 @@ Admin.addTab({
       try {
         const moment = await api('/api/admin/moments/live/detail', 'POST',
           {snsId: String(snsId)});
+        await resolveContacts([moment]);
         renderDetail(moment);
       } catch (error) {
         notice('读取动态详情失败：' + error.message, true);
@@ -163,7 +209,7 @@ Admin.addTab({
       const text = c?.text || d.title || d.description || '';
       return h('div', {class: 'item'},
         h('div', {class: 'item-head'},
-          h('strong', {}, authorLabel(moment?.anchor)),
+          authorInfo(moment?.anchor),
           h('span', {class: 'meta'}, fmtTs(c?.timestamp))),
         text ? h('p', {class: 'body-text'}, text)
           : h('p', {class: 'meta'}, c ? '（无文字内容）' : '内容未解析（' + (moment?.content_status || '未知状态') + '）'),
@@ -171,10 +217,8 @@ Admin.addTab({
         h('div', {class: 'meta'},
           '媒体 ' + (c?.media_count ?? d.media?.length ?? 0)
           + ' · 赞 ' + (c?.cached_like_count ?? d.likes?.length ?? 0)
-          + ' · 评论 ' + (c?.cached_comment_count ?? d.comments?.length ?? 0)
-          + (moment?.anchor?.username?.endsWith('@openim') ? ' · ' : ''),
-          moment?.anchor?.username?.endsWith('@openim') ? tag('企业微信', 'ok') : null),
-        d.likes?.length ? h('p', {class: 'meta'}, '♥ ' + d.likes.map(displayName).join('、')) : null,
+          + ' · 评论 ' + (c?.cached_comment_count ?? d.comments?.length ?? 0)),
+        d.likes?.length ? h('p', {class: 'meta'}, '♥ ', d.likes.map((v,i) => [i ? '、' : '', person(v)])) : null,
         d.comments?.length ? h('div', {},
           interactionLines(d.comments.slice(0, 3), 'comment', d.comments),
           d.comments.length > 3 ? h('p', {class: 'meta'},
@@ -211,6 +255,7 @@ Admin.addTab({
             authorEnterpriseOnly: enterprise.input.checked}}
         : {cursor};
       const page = await api('/api/admin/moments/live', 'POST', body);
+      await resolveContacts(page?.rows || []);
       rowsAll.push(...(page?.rows || []));
       scannedTotal += page?.scanned || 0;
       cursor = page?.next || null;
@@ -281,16 +326,20 @@ Admin.addTab({
     const searchBtn = button('查询朋友圈', () => load(true), 'primary');
     const authorOption = a => ({
       value: a.username,
-      label: displayName(a)
+      label: (contacts.has(a.username) ? Crm.label(contacts.get(a.username)) : displayName(a))
         + (a.enterprise ? ' · 企业微信' : '') + ' · ' + a.count + ' 条'});
+    function renderAuthors() {
+      const chosen = author.value;
+      author.replaceChildren(...[{value: '', label: '全部作者'}, ...candidates.map(authorOption)]
+        .map(o => h('option', {value: o.value}, o.label)));
+      author.value = chosen;
+    }
     async function loadAuthors() {
       try {
         const data = await api('/api/admin/moments/authors');
-        const chosen = author.value;
-        author.replaceChildren(...[{value: '', label: '全部作者'},
-          ...(data?.authors || []).map(authorOption)]
-          .map(o => h('option', {value: o.value}, o.label)));
-        author.value = chosen;
+        candidates = data?.authors || [];
+        await Crm.names(candidates.map(a => a.username), contacts);
+        renderAuthors();
         authorHint.textContent = '候选来自本地缓存朋友圈聚合（扫描 ' + (data?.scanned ?? 0) + ' 条'
           + (data?.complete === false ? '，未扫完，可能还有更多作者' : '') + '）。';
       } catch (error) {

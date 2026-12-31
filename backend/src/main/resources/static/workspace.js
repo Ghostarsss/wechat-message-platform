@@ -3,11 +3,12 @@
 const Workspace = (() => {
   const sections = [
     ['消息中心', {overview:'消息总览', timeline:'会话时间线', compose:'发送消息', moments:'朋友圈', history:'历史导入', outbox:'审核发送'}],
-    ['团队协作', {groups:'群与项目', members:'成员身份', tasks:'待办', meetings:'会议', mail:'邮件'}],
+    ['团队协作', {crm:'客户档案', groups:'群与项目', members:'成员身份', tasks:'待办', meetings:'会议', mail:'邮件'}],
     ['知识与智能', {search:'查找与提问', knowledge:'资料', wiki:'项目结论', reports:'日报周报', ai:'AI 助手', subscriptions:'自动提醒'}],
     ['系统管理', {collector:'采集状态', archive:'归档清理', audit:'操作记录', users:'账号'}]
   ];
   const paths = {
+    crm:'M3 21V4h12v17M15 9h6v12M1 21h22M7 8h4M7 12h4M7 16h4',
     message:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2M8 9h8M8 13h5',
     timeline:'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9M12 7v5l3 2',
     moments:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-9 9 0 18 9-9 0-18',
